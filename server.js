@@ -157,11 +157,12 @@ function sums(per, unitId, onlyApproved) {
   for (const r of db.prepare(`SELECT ind_id, SUM(CAST(value AS REAL)) s FROM entries WHERE period_id=? AND unit_id IN (${inList(ids)}) GROUP BY ind_id`).all(per, ...ids)) if (IND[r.ind_id] && IND[r.ind_id].kind === 'num') out[r.ind_id] = r.s;
   return out;
 }
-function applyEntry(user, per, ind, raw, unit = user.unit_id) {
+function applyEntry(user, per, ind, raw, unit = user.unit_id, force = false) {
   const p = db.prepare('SELECT * FROM periods WHERE id=?').get(+per);
   if (!p || p.status !== 'open') return 'این دوره بسته است.';
   if (!IND[ind]) return 'شاخص نامعتبر.';
-  if (!editable(p.id, unit)) return 'اطلاعات این واحد ارسال/تأیید شده و قفل است؛ برای ویرایش، مسئول باید آن را «برگشت» دهد.';
+  // force فقط از مسیرهای ویژه‌ی مدیریت ستاد استفاده میشود تا دادههای قفلشده قابل اصلاح باشند.
+  if (!force && !editable(p.id, unit)) return 'اطلاعات این واحد ارسال/تأیید شده و قفل است؛ برای ویرایش، مسئول باید آن را «برگشت» دهد.';
   let v = raw === null || raw === undefined ? '' : (IND[ind].kind === 'num' ? normVal(raw) : String(raw).trim().slice(0, 500));
   if (v !== '' && IND[ind].kind === 'num' && !/^\d{1,12}(\.\d{1,4})?$/.test(v)) return 'فقط عدد (صفر یا بزرگ‌تر) مجاز است.';
   const old = db.prepare('SELECT value FROM entries WHERE period_id=? AND unit_id=? AND ind_id=?').get(p.id, unit, ind);
@@ -677,6 +678,30 @@ R('POST', '/api/entries/batch', (c) => {          // برای ارسال صف آ
   for (const it of items) { const unit = +it.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) { res.push('اجازه ندارید.'); continue; } res.push(applyEntry(c.u, it.period, String(it.ind || ''), it.value, unit)); }
   send(c.res, 200, { results: res.map(e => e || null) });
 });
+// --- ویرایش ویژه‌ی دادههای ورود آمار توسط مدیریت ستاد (حتی دادههای قفلشده)
+R('GET', '/api/admin/entries', (c) => {
+  if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد اجازه این بخش را دارد.');
+  const unit = +c.q.unit || c.u.unit_id, per = +c.q.period;
+  if (!inScope(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  if (!db.prepare('SELECT 1 FROM periods WHERE id=?').get(per)) return fail(c.res, 400, 'دوره نامعتبر.');
+  send(c.res, 200, { values: entriesOf(per, unit), status: getSub(per, unit).status, unit_id: unit, period_id: per });
+});
+R('PUT', '/api/admin/entries', (c) => {
+  if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد اجازه این عملیات را دارد.');
+  const unit = +c.b.unit || c.u.unit_id; if (!inScope(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const ind = String(c.b.ind || '');
+  const e = applyEntry(c.u, c.b.period, ind, c.b.value, unit, true); if (e) return fail(c.res, 400, e);
+  audit(c.u.id, 'admin_entry_edit', { period: +c.b.period, unit, ind }, c.ip); send(c.res, 200, { ok: true });
+});
+R('DELETE', '/api/admin/entries', (c) => {
+  if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد اجازه این عملیات را دارد.');
+  const unit = +c.b.unit || c.u.unit_id; if (!inScope(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const ind = String(c.b.ind || ''); if (!IND[ind]) return fail(c.res, 400, 'شاخص نامعتبر.');
+  const old = db.prepare('SELECT value FROM entries WHERE period_id=? AND unit_id=? AND ind_id=?').get(+c.b.period, unit, ind);
+  if (!old) return send(c.res, 200, { ok: true, deleted: false });
+  const e = applyEntry(c.u, c.b.period, ind, '', unit, true); if (e) return fail(c.res, 400, e);
+  audit(c.u.id, 'admin_entry_del', { period: +c.b.period, unit, ind }, c.ip); send(c.res, 200, { ok: true, deleted: true });
+});
 R('GET', '/api/history', (c) => {
   const unit = +c.q.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
   send(c.res, 200, db.prepare('SELECT h.old,h.new,h.ts,u.full_name FROM entry_history h LEFT JOIN users u ON u.id=h.by_user WHERE h.period_id=? AND h.unit_id=? AND h.ind_id=? ORDER BY h.id DESC LIMIT 50').all(+c.q.period, unit, String(c.q.ind || '')));
@@ -924,6 +949,37 @@ R('GET', '/api/records.xlsx', (c) => {
   const grp = ['', ...t.cols.map(x => x.group)], head = ['واحد', ...t.cols.map(x => x.label)];
   audit(c.u.id, 'export_records', { t: t.key }, c.ip);
   file(c.res, `${t.title}.xlsx`, X.build([{ name: t.title.slice(0, 30), header: 2, widths: [22, ...t.cols.map(() => 18)], rows: [grp, head, ...rows.map(r => { const d = JSON.parse(r.data); return [r.name, ...t.cols.map(x => (x.type === 'num' && d[x.k] !== undefined) ? Number(d[x.k]) : d[x.k])]; })], freeze: { row: 2, col: 1 } }]), XLSX_T);
+});
+// --- اماکن و کارگاهها: فهرست و تأیید ویژه‌ی مدیریت ستاد (ویرایش/حذف از مسیر رکوردها)
+const FAC_KEY = 'tashkilat';
+function facilityList(c) {
+  if (!TABLES[FAC_KEY]) return null;
+  const unit = +c.q.unit || c.u.unit_id; if (!inScope(c.u, unit)) return 'forbidden';
+  const ids = subtreeIds(unit), q = str(c.q.q, 60), off = Math.max(0, +c.q.offset || 0);
+  const where = `r.table_key=? AND r.unit_id IN (${inList(ids)})` + (q ? ' AND r.data LIKE ?' : '');
+  const args = [FAC_KEY, ...ids, ...(q ? ['%' + q.replace(/[%_]/g, '') + '%'] : [])];
+  const total = db.prepare(`SELECT COUNT(*) n FROM records r WHERE ${where}`).get(...args).n;
+  const rows = db.prepare(`SELECT r.id,r.unit_id,r.data,r.updated_at,u.name unit_name FROM records r JOIN units u ON u.id=r.unit_id WHERE ${where} ORDER BY r.id DESC LIMIT 100 OFFSET ${off}`).all(...args)
+    .map(r => { const d = JSON.parse(r.data); return { id: r.id, unit_id: r.unit_id, unit_name: r.unit_name, data: d, approved: !!d._approved, approved_at: d._approved_at || null, updated_at: r.updated_at }; });
+  return { total, rows };
+}
+R('GET', '/api/admin/facilities', (c) => {
+  if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد اجازه این بخش را دارد.');
+  const r = facilityList(c);
+  if (!r) return fail(c.res, 400, 'جدول تشکیلات تعریف نشده است.');
+  if (r === 'forbidden') return fail(c.res, 403, 'اجازه ندارید.');
+  send(c.res, 200, r);
+});
+R('POST', '/api/admin/facilities/:id/approve', (c) => {
+  if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد اجازه این عملیات را دارد.');
+  const x = db.prepare("SELECT * FROM records WHERE id=? AND table_key='tashkilat'").get(+c.p.id);
+  if (!x) return fail(c.res, 404, 'کارگاه یافت نشد.');
+  if (!inScope(c.u, x.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
+  const d = JSON.parse(x.data);
+  d._approved = !!c.b.approved; d._approved_by = c.u.id; d._approved_at = now();
+  db.prepare('UPDATE records SET data=?,updated_by=?,updated_at=? WHERE id=?').run(JSON.stringify(d), c.u.id, now(), x.id);
+  audit(c.u.id, d._approved ? 'facility_approve' : 'facility_unapprove', { id: x.id, unit: x.unit_id }, c.ip);
+  send(c.res, 200, { ok: true, approved: d._approved });
 });
 R('POST', '/api/import/file2', (c) => {
   if (!isRootMgr(c.u)) return fail(c.res, 403, 'فقط مدیریت ستاد می‌تواند فایل ۲ را درون‌ریزی کند.');

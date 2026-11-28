@@ -112,6 +112,32 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   r = await exA.call('POST', '/api/submit', { period: per }); assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal((await root.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'approve' })).s, 200);
   assert.equal((await put(exA, 'B1-C', 12)).s, 400, 'approved = locked');
+  // ----- مدیریت جامع: دسترسی/root و ویرایش دادههای قفلشده و تأیید کارگاهها
+  const mhId = county('مهاباد').id;
+  for (const [cl, nm] of [[exA, 'expert'], [mgr, 'manager']]) {
+    assert.equal((await cl.call('GET', `/api/admin/entries?period=${per}&unit=${mhId}`)).s, 403, nm + ' admin entries read');
+    assert.equal((await cl.call('PUT', '/api/admin/entries', { period: per, unit: mhId, ind: 'B1-Q', value: 1 })).s, 403, nm + ' admin entries edit');
+    assert.equal((await cl.call('DELETE', '/api/admin/entries', { period: per, unit: mhId, ind: 'B1-Q' })).s, 403, nm + ' admin entries delete');
+    assert.equal((await cl.call('GET', `/api/admin/facilities?unit=${mhId}`)).s, 403, nm + ' admin facilities read');
+  }
+  r = await root.call('GET', `/api/admin/entries?period=${per}&unit=${mhId}`); assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.status, 'approved'); assert.equal(r.j.values['B1-C'], '10');
+  assert.equal((await root.call('PUT', '/api/admin/entries', { period: per, unit: mhId, ind: 'B1-Q', value: 7 })).s, 200);
+  assert.equal((await root.call('GET', `/api/entries?period=${per}&unit=${mhId}`)).j.values['B1-Q'], '7', 'admin override on locked entry');
+  r = await root.call('DELETE', '/api/admin/entries', { period: per, unit: mhId, ind: 'B1-Q' }); assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.deleted, true);
+  assert.equal((await root.call('GET', `/api/entries?period=${per}&unit=${mhId}`)).j.values['B1-Q'], undefined);
+  r = await root.call('GET', '/api/audit'); assert(r.j.rows.some(x => x.action === 'admin_entry_edit')); assert(r.j.rows.some(x => x.action === 'admin_entry_del'));
+  r = await root.call('POST', '/api/records', { table: 'tashkilat', unit_id: mhId, data: { c1: 'کارگاه تست ستاد', c2: 'تهران', c3: 'خدمات', c4: '20-49 نفر', c11: 'کارشناس تست' } });
+  assert.equal(r.s, 200, JSON.stringify(r.j)); const facId = r.j.id;
+  const facList = async (q) => (await root.call('GET', `/api/admin/facilities?unit=${mhId}&q=${encodeURIComponent(q)}`)).j;
+  r = await facList('کارگاه تست ستاد'); assert.equal(r.rows.length, 1); assert.equal(r.rows[0].id, facId); assert.equal(r.rows[0].approved, false);
+  assert.equal((await root.call('POST', `/api/admin/facilities/${facId}/approve`, { approved: true })).s, 200);
+  r = await facList('کارگاه تست ستاد'); assert.equal(r.rows[0].approved, true); assert(r.rows[0].approved_at);
+  assert.equal((await root.call('PUT', `/api/records/${facId}`, { data: { c1: 'کارگاه تست ستاد — ویرایش', c3: 'خدمات', c4: '20-49 نفر' } })).s, 200);
+  r = await facList('کارگاه تست ستاد — ویرایش'); assert.equal(r.rows[0].approved, false, 'edit clears facility approval');
+  assert.equal((await root.call('POST', `/api/admin/facilities/${facId}/approve`, { approved: true })).s, 200);
+  r = await root.call('POST', `/api/admin/facilities/${facId}/approve`, { approved: false }); assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.approved, false);
+  r = await root.call('GET', '/api/audit'); assert(r.j.rows.some(x => x.action === 'facility_approve')); assert(r.j.rows.some(x => x.action === 'facility_unapprove'));
+  assert.equal((await root.call('DELETE', `/api/records/${facId}`)).s, 200);
   // ----- جمع و داشبورد
   const uni = units.find(u => u.parent_id === null);
   r = await root.call('GET', `/api/rollup?period=${per}&unit=${uni.id}`); assert.equal(r.s, 200);

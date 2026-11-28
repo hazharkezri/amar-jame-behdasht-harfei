@@ -1,6 +1,6 @@
 'use strict';
 /* سامانه جامع آمار بهداشت حرفه‌ای — رابط کاربری (بدون وابستگی خارجی، سازگار با CSP سخت‌گیرانه) */
-const S = { cat: null, me: null, csrf: null, per: null, periods: [], tab: null, units: [], inbox: {}, online: navigator.onLine };
+const S = { cat: null, me: null, csrf: null, per: null, periods: [], tab: null, ctrlTab: null, units: [], inbox: {}, online: navigator.onLine };
 const isMgrRole = (r) => r === 'responsible_ohs' || r === 'manager_ohs';
 const $app = document.getElementById('app');
 const FA = '۰۱۲۳۴۵۶۷۸۹', fa = (n) => String(n ?? '').replace(/\d/g, d => FA[d]);
@@ -84,7 +84,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=19', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=20', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -170,9 +170,9 @@ function regForm(box) {
 // ---------- قالب اصلی
 const TABS = () => {
   const mgr = isMgrRole(S.me.role), root = mgr && !S.me.unit.parent_id;
-  return [['entry', 'ورود آمار', true], ['records', 'جدول‌ها و فهرست‌ها', true], ['dash', 'داشبورد', mgr], ['report', 'گزارش و جمع', mgr], ['analytics', 'تحلیل و شاخص‌ها', mgr], ['appr', 'تأیید ارسال‌ها', mgr, S.inbox.pendingApprovals], ['users', 'کاربران و دسترسی', root, S.inbox.pendingUsers], ['admin', 'مدیریت ستاد', root]].filter(t => t[2]);
+  return [['entry', 'ورود آمار', true], ['records', 'جدول‌ها و فهرست‌ها', true], ['dash', 'داشبورد', mgr], ['report', 'گزارش و جمع', mgr], ['analytics', 'تحلیل و شاخص‌ها', mgr], ['appr', 'تأیید ارسال‌ها', mgr, S.inbox.pendingApprovals], ['users', 'کاربران و دسترسی', root, S.inbox.pendingUsers], ['control', 'مدیریت جامع', root], ['admin', 'مدیریت ستاد', root]].filter(t => t[2]);
 };
-const TAB_ICONS = { entry: '✎', records: '☰', dash: '📊', report: '📈', analytics: '📉', appr: '✓', users: '👥', admin: '⚙' };
+const TAB_ICONS = { entry: '✎', records: '☰', dash: '📊', report: '📈', analytics: '📉', appr: '✓', users: '👥', control: '🛡', admin: '⚙' };
 let $view;
 async function renderShell() {
   const ib = await api('GET', '/api/inbox'); S.inbox = ib.j || {};
@@ -187,7 +187,7 @@ async function renderShell() {
       h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
       h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
     nav, $view);
-  updNet(); ({ entry: viewEntry, records: viewRecords, dash: viewDash, report: viewReport, analytics: viewAnalytics, appr: viewAppr, users: viewUsers, admin: viewAdmin })[S.tab]();
+  updNet(); ({ entry: viewEntry, records: viewRecords, dash: viewDash, report: viewReport, analytics: viewAnalytics, appr: viewAppr, users: viewUsers, control: viewControl, admin: viewAdmin })[S.tab]();
 }
 async function logout() { await api('POST', '/api/logout', {}); S.me = null; S.csrf = null; renderLogin(); }
 function modal(title, body, wide) {
@@ -745,6 +745,110 @@ function catalogManager(host, ct) {
   draw();
 }
 
+// ================= مدیریت جامع — منوی ویژه‌ی مدیریت ستاد =================
+const CTRL_SECTIONS = [['users', 'کاربران و دسترسی'], ['approvals', 'تأیید ارسالها'], ['facilities', 'اماکن و کارگاهها'], ['tables', 'جدولهای فایل ۲'], ['entries', 'دادههای ورود آمار']];
+async function viewControl() {
+  const box = h('div'); $view.append(box);
+  if (!CTRL_SECTIONS.some(s => s[0] === S.ctrlTab)) S.ctrlTab = 'users';
+  const pills = h('div', { class: 'pills' }), host = h('div');
+  box.append(h('div', { class: 'card' }, h('h1', {}, 'مدیریت جامع'), h('p', { class: 'mut' }, 'این منو فقط برای مدیریت ستاد قابل دسترسی است. تأیید و افزودن کاربران، تأیید ارسالها، اماکن و کارگاهها، جدولهای فایل ۲ و دادههای ورود آمار همگی در یک جا مدیریت میشوند.'), pills), host);
+  const draw = () => { clear(pills); CTRL_SECTIONS.forEach(([k, t]) => pills.append(h('button', { class: 'pill' + (S.ctrlTab === k ? ' on' : ''), on: { click: () => { S.ctrlTab = k; draw(); mount(); } } }, t))); };
+  const mount = async () => {
+    clear(host);
+    if (S.ctrlTab === 'users' || S.ctrlTab === 'approvals') {
+      const before = $view; $view = host;
+      if (S.ctrlTab === 'users') await viewUsers(); else await viewAppr();
+      if ($view === host) $view = before;
+    } else if (S.ctrlTab === 'tables') {
+      recordEditor({ t: (S.cat.tables[0] || {}).key, unit: S.me.unit_id, q: '', off: 0, storeKey: 'ctrl-tab' }, host);
+    } else if (S.ctrlTab === 'facilities') adminFacilities(host);
+    else if (S.ctrlTab === 'entries') adminEntries(host);
+  };
+  draw(); await mount();
+}
+function adminFacilities(host) {
+  const st = { unit: S.me.unit_id, q: '', off: 0 }, ctl = h('div', { class: 'card' }), list = h('div', { class: 'card' });
+  clear(host); host.append(ctl, list);
+  const T = () => S.cat.tables.find(t => t.key === 'tashkilat') || S.cat.tables[0];
+  const draw = () => {
+    clear(ctl); const q = h('input', { placeholder: 'جستوجوی کارگاه…', value: st.q, on: { change: () => { st.q = q.value; st.off = 0; load(); } } });
+    ctl.append(h('h1', {}, 'اماکن و کارگاهها — تأیید و ویرایش'),
+      h('p', { class: 'mut' }, 'افزودن، ویرایش، حذف و تأیید کارگاهها توسط مدیریت ستاد انجام میشود. با ویرایش یک ردیف، تأیید قبلی آن لغو میگردد.'),
+      h('div', { class: 'grid2' }, field('واحد (شامل زیرمجموعه)', cascadeSel(st.unit, v => { st.unit = v; st.off = 0; load(); })), field('جستجو', q)),
+      h('div', { class: 'row' }, h('button', { class: 'b', on: { click: () => facDlg(null) } }, '＋ کارگاه جدید')));
+  };
+  async function load() {
+    clear(list);
+    const r = await api('GET', `/api/admin/facilities?unit=${st.unit}&q=${encodeURIComponent(st.q)}&offset=${st.off}`);
+    if (r.s !== 200) return list.append(msg('err', r.j.error));
+    const tbl = h('table', { class: 'tbl' });
+    tbl.append(h('tr', {}, ['واحد', 'نام کارگاه', 'نوع فعالیت', 'بعد کارگری', 'کارشناس', 'تأیید', ''].map(x => h('th', {}, x))));
+    for (const x of r.j.rows) {
+      const act = h('div', { class: 'row' },
+        h('button', { class: 'b sm' + (x.approved ? ' red' : ''), on: { click: async () => { const z = await api('POST', `/api/admin/facilities/${x.id}/approve`, { approved: !x.approved }); if (z.s === 200) { toast(x.approved ? 'تأیید لغو شد' : 'تأیید شد ✓'); load(); } else toast(z.j.error); } } }, x.approved ? 'لغو تأیید' : 'تأیید'),
+        h('button', { class: 'b sm sec', on: { click: () => facDlg(x) } }, 'ویرایش'),
+        h('button', { class: 'b sm red', on: { click: async () => { if (!confirm('این کارگاه حذف شود؟')) return; const z = await api('DELETE', '/api/records/' + x.id); if (z.s === 200) { toast('حذف شد'); load(); } else toast(z.j.error); } } }, 'حذف'));
+      tbl.append(h('tr', {}, h('td', {}, x.unit_name), h('td', { class: 'l' }, x.data.c1 || '—'), h('td', { class: 'l' }, x.data.c3 || '—'),
+        h('td', {}, x.data.c4 || '—'), h('td', {}, x.data.c11 || '—'),
+        h('td', {}, x.approved ? h('span', { class: 'st approved' }, 'تأییدشده') : h('span', { class: 'st draft' }, 'در انتظار')), h('td', {}, act)));
+    }
+    const pager = h('div', { class: 'row' },
+      st.off > 0 ? h('button', { class: 'b sec sm', on: { click: () => { st.off = Math.max(0, st.off - 100); load(); } } }, 'قبلی') : null,
+      st.off + 100 < r.j.total ? h('button', { class: 'b sec sm', on: { click: () => { st.off += 100; load(); } } }, 'بعدی') : null);
+    list.append(h('div', { class: 'mut' }, `${fa(r.j.total)} کارگاه`), h('div', { class: 'scroll' }, tbl), pager);
+  }
+  function facDlg(rec) {
+    const t = T(), inputs = {}, out = h('div'), groups = [...new Set(t.cols.map(c => c.group))];
+    const unitPick = !rec ? cascadeSel(st.unit, () => { }) : null, form = h('form');
+    for (const g of groups) {
+      const cs = t.cols.filter(c => c.group === g), grid = h('div', { class: 'grid2' });
+      for (const c of cs) {
+        const v = rec ? rec.data[c.k] : undefined; let el;
+        if (c.type === 'list') el = h('select', {}, h('option', { value: '' }, '—'), c.options.map(o => h('option', { value: o[0], selected: v === o[0] }, o[1])));
+        else el = h('input', { value: v ?? '' });
+        inputs[c.k] = el; grid.append(field(c.label, el));
+      }
+      form.append(g ? h('details', { class: 'sub', open: groups.length <= 2 || groups.indexOf(g) < 1 }, h('summary', {}, g), grid) : grid);
+    }
+    const body = () => { const d = {}; for (const c of t.cols) { const v = en(inputs[c.k].value).trim(); if (v !== '') d[c.k] = v; } return d; };
+    form.append(out, h('div', { class: 'row' }, h('button', { class: 'b', type: 'submit' }, 'ذخیره')));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); clear(out); const d = body();
+      const z = rec ? await api('PUT', '/api/records/' + rec.id, { data: d }) : await api('POST', '/api/records', { table: t.key, unit_id: unitPick ? +unitPick.value : st.unit, data: d });
+      if (z.s !== 200) return out.append(msg('err', z.j.error)); m.remove(); toast('ذخیره شد ✓'); load();
+    });
+    const m = modal('کارگاه' + (rec ? ' — ویرایش' : ' — جدید'), h('div', {}, unitPick ? field('واحد', unitPick) : null, form), true);
+  }
+  draw(); load();
+}
+function adminEntries(host) {
+  const st = { unit: S.me.unit_id, per: S.per }, ctl = h('div', { class: 'card' }), list = h('div', { class: 'card' });
+  clear(host); host.append(ctl, list);
+  const draw = () => {
+    clear(ctl);
+    ctl.append(h('h1', {}, 'دادههای ورود آمار — ویرایش و حذف توسط مدیریت ستاد'),
+      h('p', { class: 'mut' }, 'مدیریت ستاد میتواند حتی دادههای ارسالشده یا تأییدشده را اصلاح یا حذف کند. هر تغییر در تاریخچهی ورود آمار ثبت میشود.'),
+      h('div', { class: 'grid2' }, field('واحد (شامل زیرمجموعه)', cascadeSel(st.unit, v => { st.unit = v; load(); })), field('دوره', periodSel(() => { st.per = S.per; load(); }))));
+  };
+  async function load() {
+    clear(list);
+    const r = await api('GET', `/api/admin/entries?period=${st.per}&unit=${st.unit}`);
+    if (r.s !== 200) return list.append(msg('err', r.j.error));
+    const V = r.j.values || {}, ST = S.cat.statusFa;
+    const rows = Object.entries(V).filter(([k]) => IND[k]).sort((a, b) => S.cat.indicators.findIndex(x => x.id === a[0]) - S.cat.indicators.findIndex(x => x.id === b[0]));
+    const tbl = h('table', { class: 'tbl' });
+    tbl.append(h('tr', {}, ['کد', 'شاخص', 'مقدار', ''].map(x => h('th', {}, x))));
+    for (const [k, v] of rows) {
+      const inp = h('input', { class: 'ltr', value: v, style: 'width:120px' });
+      const act = h('div', { class: 'row' },
+        h('button', { class: 'b sm', on: { click: async () => { const z = await api('PUT', '/api/admin/entries', { period: st.per, unit: st.unit, ind: k, value: inp.value }); if (z.s === 200) { toast('ذخیره شد ✓'); load(); } else toast(z.j.error); } } }, 'ذخیره'),
+        h('button', { class: 'b sm red', on: { click: async () => { if (!confirm('این مقدار حذف شود؟')) return; const z = await api('DELETE', '/api/admin/entries', { period: st.per, unit: st.unit, ind: k }); if (z.s === 200) { toast('حذف شد'); load(); } else toast(z.j.error); } } }, 'حذف'));
+      tbl.append(h('tr', {}, h('td', {}, k), h('td', { class: 'l' }, IND[k].title), h('td', {}, inp), h('td', {}, act)));
+    }
+    list.append(h('div', { class: 'row' }, h('span', { class: 'st ' + (r.j.status || 'draft') }, (ST[r.j.status || 'draft'] || '').split('—')[0]), h('span', { class: 'mut' }, `${fa(rows.length)} شاخص پرشده`)), h('div', { class: 'scroll' }, tbl));
+  }
+  draw(); load();
+}
 // ================= مدیریت ستاد =================
 async function viewAdmin() {
   const box = h('div'); $view.append(box);
