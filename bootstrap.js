@@ -7,12 +7,17 @@ const { db, audit } = require('./db');
 
 if (!db.prepare('SELECT 1 FROM units LIMIT 1').get()) {
   const rootId = +db.prepare("INSERT INTO units(parent_id,type,name) VALUES(NULL,'country','ایران')").run().lastInsertRowid;
-  const nid = '1387140175';
-  const pw = crypto.randomBytes(12).toString('base64url') + 'a1';
-  const secret = L.newTotpSecret();
+  // حساب مدیریت ستاد: در صورت تنظیم متغیرهای محیطی، کد ملی و رمز و کلید خود کاربر اعمال میشود.
+  const envNid = L.validNid(process.env.ROOT_NID || '');
+  const nid = envNid || '1387140175';
+  const envPw = String(process.env.ROOT_PW || '');
+  const pwOk = envPw.length >= 12 && /[a-z]/i.test(envPw) && /\d/.test(envPw);
+  const pw = pwOk ? envPw : crypto.randomBytes(12).toString('base64url') + 'a1';
+  const envSecret = String(process.env.ROOT_TOTP_SECRET || '').trim();
+  const secret = envSecret || L.newTotpSecret();
   db.prepare("INSERT INTO users(nid_hash,nid_enc,nid_last4,full_name,email,unit_id,role,pw_hash,totp_enc,totp_ok,status,created_at) VALUES(?,?,?,?,?,?,'manager_ohs',?,?,1,'active',?)")
     .run(L.hmac(nid), L.enc(nid), nid.slice(-4), 'مدیریت ستاد', 'admin@amar.local', rootId, L.hashPw(pw), L.enc(secret), Date.now());
-  audit(null, 'bootstrap_root', { last4: nid.slice(-4) }, 'bootstrap');
+  audit(null, 'bootstrap_root', { last4: nid.slice(-4), source: envNid || pwOk || envSecret ? 'env' : 'generated' }, 'bootstrap');
 
   // دانشگاهها و شهرستانها
   require('./scripts/seed-iran');
@@ -25,7 +30,10 @@ if (!db.prepare('SELECT 1 FROM units LIMIT 1').get()) {
   // کارگاه/اماکن و فهرست مجاز کاربران واردشده
   try { require('./scripts/import-network-data'); } catch (e) { console.warn('network data import skipped:', e.message); }
 
-  console.log('Bootstrap complete. root user:', nid, 'temp password:', pw, 'totp:', secret);
+  // رمز و کلیدی که کاربر خودش تنظیم کرده است هرگز چاپ نمیشوند.
+  console.log('Bootstrap complete. root user:', nid,
+    pwOk ? '(رمز از ROOT_PW خوانده شد)' : 'temp password: ' + pw,
+    envSecret ? '(کلید از ROOT_TOTP_SECRET خوانده شد)' : 'totp: ' + secret);
 }
 
 // اطمینان از وجود دورهها حتی اگر واحدها قبلاً ساخته شده باشند

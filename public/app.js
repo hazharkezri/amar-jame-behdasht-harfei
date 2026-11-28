@@ -84,7 +84,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=18', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=19', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -99,7 +99,7 @@ async function enter() {
 // ---------- ورود و ثبت‌نام
 function renderLogin(note) {
   clear($app); let mode = 'login';
-  const box = h('div', { class: 'card' }), wrap = h('div', { class: 'login' }, h('h1', {}, 'سامانه جامع آمار بهداشت حرفه‌ای'), h('p', { class: 'mut' }, 'ویژه‌ی کارشناسان بهداشت حرفه‌ای. ورود فقط با کد ملیِ ثبت‌شده در فهرست مجاز، رمز و کد برنامه‌ی احراز هویت.'), note ? msg('warn', note) : null, box);
+  const box = h('div', { class: 'card' }), wrap = h('div', { class: 'login' }, h('h1', {}, 'سامانه جامع آمار بهداشت حرفه‌ای'), h('p', { class: 'mut' }, 'ویژه کارشناسان بهداشت حرفه‌ای. ورود با کد ملی ثبتشده و کد یکبارمصرف یا رمز عبور؛ کد احراز هویت در صورت فعال بودن لازم است.'), note ? msg('warn', note) : null, box);
   $app.append(wrap);
   const draw = () => {
     clear(box);
@@ -108,27 +108,51 @@ function renderLogin(note) {
   };
   draw();
 }
-/* ورود آزمایشی/موقت — کد ملی و رمز از پیش پر می‌شوند تا بعداً تغییر کنند */
-const TEMP_NID = '1387140175', TEMP_PW = '3-hWVrMfb2rjQ3ama1';
+// ورود با دو روش: کد یکبارمصرف یا رمز عبور. کد ملی از تنظیمات سرور پیشپر میشود.
 function loginForm(box) {
-  const nid = h('input', { class: 'ltr', inputMode: 'numeric', autocomplete: 'username', maxLength: 10, value: TEMP_NID }), code = h('input', { class: 'ltr', inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 6 }), out = h('div');
-  const sendBtn = h('button', { class: 'b sec', type: 'button' }, 'ارسال کد یک‌بارمصرف');
-  const loginBtn = h('button', { class: 'b', type: 'submit', disabled: true }, 'ورود');
+  let method = 'otp';
+  const cfg = S.cat.auth || {};
+  const nid = h('input', { class: 'ltr', inputMode: 'numeric', autocomplete: 'username', maxLength: 10, value: cfg.root_nid || '' });
+  const code = h('input', { class: 'ltr', inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 6 });
+  const pw = h('input', { type: 'password', class: 'ltr', autocomplete: 'current-password' });
+  const out = h('div');
+  const otpBtn = h('button', { class: 'b sm', type: 'button' }, 'ورود با کد یکبارمصرف');
+  const pwBtn = h('button', { class: 'b sec sm', type: 'button' }, 'ورود با رمز عبور');
+  const sendBtn = h('button', { class: 'b sec', type: 'button' }, 'ارسال کد');
+  const loginBtn = h('button', { class: 'b', type: 'submit' }, 'ورود');
+  const codeField = field('کد ۶ رقمی', code);
+  const pwField = field('رمز عبور', pw);
+  const totpNeeded = !!cfg.root_totp;
+
+  const draw = () => {
+    clear(out);
+    otpBtn.className = 'b sm' + (method === 'otp' ? '' : ' sec');
+    pwBtn.className = 'b sm' + (method === 'pw' ? '' : ' sec');
+    sendBtn.hidden = method !== 'otp';
+    codeField.hidden = method === 'pw' && !totpNeeded;
+    pwField.hidden = method !== 'pw';
+    loginBtn.textContent = method === 'otp' ? 'ورود' : 'ورود با رمز عبور';
+  };
+  otpBtn.addEventListener('click', () => { method = 'otp'; draw(); });
+  pwBtn.addEventListener('click', () => { method = 'pw'; draw(); });
   sendBtn.addEventListener('click', async () => { clear(out); sendBtn.disabled = true;
     const r = await api('POST', '/api/otp/send', { nid: en(nid.value) });
     sendBtn.disabled = false;
     if (r.s !== 200) { out.append(msg('err', r.j.error || 'خطا')); return; }
     out.append(msg('ok', r.j.message || 'کد ارسال شد.'));
-    if (r.j.dev_code) out.append(msg('info', 'کد یک‌بارمصرف (حالت توسعه): ' + r.j.dev_code));
-    loginBtn.disabled = false; code.focus();
+    if (r.j.dev_code) out.append(msg('info', 'کد یکبارمصرف (حالت توسعه): ' + r.j.dev_code));
+    code.focus();
   });
   const f = h('form', { on: { submit: async (e) => { e.preventDefault(); loginBtn.disabled = true; clear(out);
-    const r = await api('POST', '/api/otp/verify', { nid: en(nid.value), code: en(code.value) });
+    const body = method === 'otp'
+      ? { nid: en(nid.value), code: en(code.value) }
+      : { nid: en(nid.value), password: pw.value, ...(code.value ? { code: en(code.value) } : {}) };
+    const r = await api('POST', method === 'otp' ? '/api/otp/verify' : '/api/login', body);
     loginBtn.disabled = false; if (r.s !== 200) { out.append(msg('err', r.j.error || 'خطا')); return; }
     const m = await api('GET', '/api/me'); S.me = m.j.user; S.csrf = m.j.csrf; await enter(); } } },
-    field('کد ملی', nid), field('کد ۶ رقمی یک‌بارمصرف', code), out,
+    h('div', { class: 'row' }, otpBtn, pwBtn), field('کد ملی', nid), codeField, pwField, out,
     h('div', { class: 'row' }, sendBtn, loginBtn));
-  box.append(f);
+  box.append(f); draw();
 }
 function regForm(box) {
   const nid = h('input', { class: 'ltr', inputMode: 'numeric', maxLength: 10 }), name = h('input', { autocomplete: 'name' }), mail = h('input', { class: 'ltr', type: 'email' }), tel = h('input', { class: 'ltr', inputMode: 'tel' }), pw = h('input', { type: 'password', class: 'ltr', autocomplete: 'new-password' }), out = h('div'), btn = h('button', { class: 'b', type: 'submit' }, 'ثبت‌نام');

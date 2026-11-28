@@ -25,6 +25,10 @@ const MANAGER_ROLES = new Set(['responsible_ohs', 'manager_ohs']);
 const isManagerRole = (r) => MANAGER_ROLES.has(r);
 const STATUS_FA = { draft: 'پیش‌نویس', submitted: 'ارسال‌شده — منتظر تأیید شهرستان', county_approved: 'تأیید شهرستان — منتظر تأیید دانشگاه', approved: 'تأیید نهایی (قفل)', returned: 'برگشت‌خورده برای اصلاح' };
 const KPIS = ['PCT-B', 'PCT-C', 'PCT-D', 'PCT-E', 'PCT-F', 'PCT-H'];
+// تنظیمات ورود حساب مدیریت ستاد؛ مقادیر محرمانه فقط از متغیرهای محیطی خوانده میشوند.
+const ROOT_NID_CFG = L.validNid(process.env.ROOT_NID || '') || '';
+const ROOT_TOTP_ENABLED = !!String(process.env.ROOT_TOTP_SECRET || '').trim();
+const AUTH_CFG = { root_nid: ROOT_NID_CFG || '1387140175', root_totp: ROOT_TOTP_ENABLED, password: true };
 let TABLES = Object.fromEntries(TAB.tables.map(t => [t.key, t]));
 const CAT_KINDS = ['layout', 'indicators', 'report', 'tables', 'rules'];
 function refreshCatalog() { ({ CAT, REP, TAB, IND, RULES } = RPT.getCatalog()); TABLES = Object.fromEntries(TAB.tables.map(t => [t.key, t])); }
@@ -244,7 +248,7 @@ R('GET', '/api/health', (c) => send(c.res, 200, { ok: true, ts: Date.now() }), {
 R('GET', '/api/catalog', (c) => send(c.res, 200, {
   layout: CAT.layout, indicators: CAT.indicators.map(i => ({ id: i.id, title: i.title, kind: i.kind, blk: i.blk })),
   report: REP.map(r => ({ code: r.code, title: r.title, section: r.section, pct: r.pct })), rules: RULES,
-  tables: TAB.tables.map(t => ({ key: t.key, title: t.title, cols: t.cols })), typeFa: TYPE_FA, roleFa: ROLE_FA, statusFa: STATUS_FA, kpis: KPIS
+  tables: TAB.tables.map(t => ({ key: t.key, title: t.title, cols: t.cols })), typeFa: TYPE_FA, roleFa: ROLE_FA, statusFa: STATUS_FA, kpis: KPIS, auth: AUTH_CFG
 }), { auth: false });
 R('GET', '/api/catalog/manage', (c) => {
   if (!isRootMgr(c.u)) return fail(c.res, 403, 'اجازه ندارید.');
@@ -311,7 +315,10 @@ function authenticate(b, ip) {
   const u = db.prepare('SELECT * FROM users WHERE nid_hash=?').get(L.hmac(nid)); if (!u) { L.hashPw('x'); return bad; }
   if (u.locked_until > now()) return { err: 'حساب به‌دلیل تلاش‌های ناموفق موقتاً قفل است. ۱۵ دقیقه بعد تلاش کنید.' };
   const okPw = L.checkPw(String(b.password || ''), u.pw_hash);
-  const step = okPw ? L.totpVerify(L.dec(u.totp_enc), b.code, u.totp_last) : null;
+  // حساب مدیریت ستاد که رمز آن توسط کاربر تنظیم شده، در صورت نبود کلید احراز هویت،
+  // فقط با کد ملی و رمز وارد میشود؛ سایر کاربران همانند قبل به کد دومرحله‌ای نیاز دارند.
+  const rootNoTotp = !!ROOT_NID_CFG && !ROOT_TOTP_ENABLED && u.nid_hash === L.hmac(ROOT_NID_CFG) && isRoot(unitOf(u.unit_id));
+  const step = okPw ? (rootNoTotp ? Math.floor(now() / 30000) : L.totpVerify(L.dec(u.totp_enc), b.code, u.totp_last)) : null;
   if (!okPw || !step) {
     const f = u.fails + 1; db.prepare('UPDATE users SET fails=?, locked_until=? WHERE id=?').run(f >= 5 ? 0 : f, f >= 5 ? now() + 15 * 60e3 : 0, u.id);
     audit(u.id, 'login_fail', {}, ip); return bad;
