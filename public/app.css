@@ -684,3 +684,234 @@ details.sub > summary span { flex: 1; min-width: 0; }
   details.sub > summary { background: #f1f5f9; }
   .scroll { max-height: none; overflow: visible; }
 }
+
+/* ============================================================
+   لایه پولیش نهایی — آرامش، وضوح و زیبایی پایدار
+   ============================================================ */
+:root {
+  --primary: #2458d5;
+  --primary-600: #1e40af;
+  --primary-500: #2f6ae8;
+  --primary-100: #dbeafe;
+  --primary-50: #eff5ff;
+  --accent: #128f88;
+  --bg: #f4f7fb;
+  --card: #ffffff;
+  --card-2: #f8fafd;
+  --tx: #12203a;
+  --tx-2: #3d5069;
+  --mut: #6b7d95;
+  --bd: #dfe7f1;
+  --bd-2: #cbd7e6;
+  --ok: #117a43;
+  --ok-bg: #eafaf0;
+  --warn: #a16207;
+  --warn-bg: #fff7e6;
+  --err: #b42318;
+  --err-bg: #fff0ed;
+  --info: #1e40af;
+  --info-bg: #eaf2ff;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 22px;
+  --sh-1: 0 1px 2px rgba(16, 32, 56, .05), 0 6px 18px -12px rgba(16, 32, 56, .16);
+  --sh-2: 0 12px 32px -16px rgba(16, 32, 56, .24);
+  --sh-3: 0 28px 64px -24px rgba(16, 32, 56, .34);
+  --ease: cubic-bezier(.22, .61, .36, 1);
+}
+
+html { background: var(--bg); }
+body {
+  background:
+    radial-gradient(1100px 520px at 88% -12%, rgba(18, 143, 136, .10), transparent 62%),
+    radial-gradient(900px 460px at -12% 6%, rgba(36, 88, 213, .10), transparent 62%),
+    var(--bg);
+  background-attachment: fixed;
+  line-height: 1.75;
+}
+h1 { font-size: 1.42rem; }
+h2 { font-size: 1.14rem; }
+h3 { font-size: 1.02rem; }
+:focus-visible { outline: 3px solid rgba(47, 106, 232, .45); outline-offset: 2px; }
+
+/* نوار بالا */
+.top {
+  background: linear-gradient(120deg, #17336d 0%, #2458d5 52%, #138f89 100%);
+  box-shadow: 0 12px 30px -18px rgba(23, 51, 109, .7);
+}
+.top .brand::before {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s7-3.2 7-9V5l-7-2-7 2v7c0 5.8 7 9 7 9z'/%3E%3Cpath d='M9 12h6M12 9v6'/%3E%3C/svg%3E") center/18px no-repeat;
+}
+.top button { border-radius: 10px; background: rgba(255, 255, 255, .14); backdrop-filter: blur(6px); }
+.top button:hover { background: rgba(255, 255, 255, .26); transform: translateY(-1px); }
+.top button.alarm { background: rgba(251, 191, 36, .24); }
+.top button.alarm.has { background: rgba(239, 68, 68, .42); border-color: rgba(255, 255, 255, .5); }
+.top button.alarm.has::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, .8);
+  animation: softPulse 2.8s var(--ease) infinite;
+  pointer-events: none;
+}
+.top button.alarm { position: relative; }
+@keyframes softPulse { 0%, 100% { opacity: .85; transform: scale(1); } 60% { opacity: 0; transform: scale(1.16); } }
+.top button.theme { font-size: 1rem; line-height: 1; padding: .35rem .6rem; }
+.avatar { width: 30px; height: 30px; }
+
+/* منو */
+nav.tabs { background: rgba(255, 255, 255, .86); backdrop-filter: blur(14px) saturate(160%); gap: .35rem; }
+nav.tabs button { border-radius: 12px; border: 1px solid transparent; padding: .5rem .95rem; }
+nav.tabs button::before { font-size: 1.02rem; }
+nav.tabs button:hover { background: #edf4ff; color: var(--primary-600); border-color: var(--primary-100); }
+nav.tabs button.on {
+  background: linear-gradient(135deg, #2458d5, #138f89);
+  box-shadow: 0 8px 20px -9px rgba(36, 88, 213, .65);
+}
+nav.tabs .badge { background: linear-gradient(135deg, #ef4444, #b42318); }
+
+/* کارتها و کنترلها */
+.card {
+  border-color: rgba(223, 231, 241, .9);
+  border-radius: var(--r-lg);
+  padding: 1.05rem 1.2rem;
+  background: linear-gradient(180deg, #fff, #fbfdff);
+}
+.card:hover { box-shadow: var(--sh-2); }
+button.b { border-radius: 11px; padding: .58rem 1.1rem; background: linear-gradient(135deg, #2f6ae8, #1e40af); box-shadow: 0 6px 16px -9px rgba(36, 88, 213, .8), inset 0 1px 0 rgba(255, 255, 255, .24); }
+button.b:hover:not(:disabled) { transform: translateY(-1px); }
+button.b.sec { background: #fff; color: var(--primary-600); border: 1px solid #d5e2f5; box-shadow: var(--sh-1); }
+button.b.red { background: linear-gradient(135deg, #ef4444, #b42318); }
+button.b.sm { border-radius: 9px; }
+input, select, textarea { border-radius: 11px; border-color: #d5dfea; padding: .58rem .72rem; background: #fbfdff; }
+input:focus, select:focus, textarea:focus { background: #fff; border-color: var(--primary-500); box-shadow: 0 0 0 4px rgba(47, 106, 232, .13); }
+
+/* قرصهای بخشها با نوار پیشرفت */
+.pill { position: relative; overflow: hidden; border-radius: 12px; border-color: #dbe4f0; padding: .45rem 1rem; }
+.pill::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  width: var(--p, 0%);
+  background: linear-gradient(90deg, var(--accent), var(--primary-500));
+  border-radius: 0 0 12px 12px;
+  transition: width .35s var(--ease);
+}
+.pill.on::after { background: rgba(255, 255, 255, .9); }
+.pill.ok { background: #f3fcf6; border-color: #9be7b8; color: #12663a; }
+
+/* بخشهای تاشو و ردیف شاخص */
+details.sub { border-radius: var(--r-md); margin: .7rem 0; }
+details.sub > summary { padding: .78rem 1rem; border-radius: var(--r-md) var(--r-md) 0 0; }
+details.sub[open] > summary { background: linear-gradient(180deg, #f5f9ff, #eaf2ff); color: var(--primary-600); }
+.ind { padding: .62rem 1rem; border-top-color: #edf2f8; }
+.ind input { border-radius: 10px; }
+.ind.w { background: #fff8e8; }
+
+/* جداول */
+.scroll { border-radius: var(--r-md); border-color: var(--bd); box-shadow: var(--sh-1); }
+.tbl { font-size: .86rem; }
+.tbl th, .tbl td { padding: .55rem .65rem; border-color: #e7edf5; }
+.tbl th { background: linear-gradient(180deg, #f8faff, #eef4fb); color: #33455e; }
+.tbl tbody tr:nth-child(even) td { background: #fbfdff; }
+.tbl tbody tr:hover td { background: #eef6ff; }
+.tbl tr th[colspan] { background: linear-gradient(90deg, #eaf2ff, #fff); }
+
+/* شاخصهای کلان */
+.kpi { position: relative; overflow: hidden; border-radius: var(--r-md); padding: 1rem .8rem .85rem; }
+.kpi::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 4px;
+  width: var(--v, 0%);
+  background: linear-gradient(90deg, var(--accent), var(--primary-500));
+  border-radius: var(--r-md) 0 0 0;
+  transition: width .4s var(--ease);
+}
+.kpi b { font-size: 1.35rem; background: linear-gradient(135deg, #1e40af, #138f89); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.kpi.on { background: linear-gradient(180deg, #fff, var(--primary-50)); }
+
+/* پنجرهها و اعلانها */
+.modal { background: rgba(13, 27, 48, .6); backdrop-filter: blur(7px); }
+.modal > .card { border-radius: var(--r-xl); max-height: 94vh; }
+.modal > .card > .row.sp { padding: .95rem 1.2rem; margin: -1.05rem -1.2rem .9rem; background: linear-gradient(180deg, #f9fbff, #f0f5fc); border-radius: var(--r-xl) var(--r-xl) 0 0; }
+.alert-row { border-radius: 12px; padding: .68rem .85rem; box-shadow: var(--sh-1); }
+#toast { background: linear-gradient(135deg, #102039, #1b3a63); border-color: rgba(255, 255, 255, .16); }
+
+/* ورودی آمار — ورود نرم نمایها */
+main.view-in { animation: viewIn .28s var(--ease); }
+@keyframes viewIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+.login { margin-top: 4vh; }
+.login > .card { border-radius: var(--r-xl); padding: 1.4rem; box-shadow: var(--sh-2); }
+.login h1 { color: var(--primary-600); }
+
+/* حالت تیره */
+html[data-theme="dark"] {
+  --bg: #0b1220;
+  --card: #111b2e;
+  --card-2: #16233a;
+  --tx: #e8eef8;
+  --tx-2: #b6c4d8;
+  --mut: #8ea0b8;
+  --bd: #24324a;
+  --bd-2: #31425e;
+  --primary-50: #172a4d;
+  --primary-100: #1c3560;
+  --ok-bg: #12341f;
+  --warn-bg: #3a2a0f;
+  --err-bg: #3a1717;
+  --info-bg: #14294d;
+  --sh-1: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 22px -14px rgba(0, 0, 0, .7);
+  --sh-2: 0 14px 34px -16px rgba(0, 0, 0, .8);
+  --sh-3: 0 28px 64px -24px rgba(0, 0, 0, .9);
+}
+html[data-theme="dark"] body {
+  background:
+    radial-gradient(1000px 500px at 85% -10%, rgba(18, 143, 136, .13), transparent 62%),
+    radial-gradient(900px 460px at -10% 6%, rgba(47, 106, 232, .13), transparent 62%),
+    var(--bg);
+}
+html[data-theme="dark"] .card,
+html[data-theme="dark"] details.sub,
+html[data-theme="dark"] .scroll,
+html[data-theme="dark"] .tbl,
+html[data-theme="dark"] .kpi { background: var(--card); }
+html[data-theme="dark"] .card { background: linear-gradient(180deg, var(--card), #0f1929); }
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea { background: #0f1a2c; color: var(--tx); border-color: var(--bd-2); }
+html[data-theme="dark"] input:focus,
+html[data-theme="dark"] select:focus,
+html[data-theme="dark"] textarea:focus { background: #111d31; }
+html[data-theme="dark"] .tbl th,
+html[data-theme="dark"] details.sub > summary { background: #16233a; color: #cbd8ea; }
+html[data-theme="dark"] details.sub[open] > summary { background: #1b2a44; color: #9fc0ff; }
+html[data-theme="dark"] .tbl tbody tr:nth-child(even) td { background: #131f33; }
+html[data-theme="dark"] .tbl tbody tr:hover td { background: #1b2a44; }
+html[data-theme="dark"] nav.tabs { background: rgba(17, 27, 46, .9); border-color: var(--bd); }
+html[data-theme="dark"] nav.tabs button { color: var(--tx-2); }
+html[data-theme="dark"] nav.tabs button:hover { background: #1c2c4a; color: #dce8ff; }
+html[data-theme="dark"] .pill,
+html[data-theme="dark"] .cascade-root { background: var(--card-2); border-color: var(--bd-2); color: #cbd8ea; }
+html[data-theme="dark"] .pill.ok { background: #12341f; border-color: #1c6b3c; color: #8ee6b0; }
+html[data-theme="dark"] .ind:hover,
+html[data-theme="dark"] .ind.w:hover { background: #16233a; }
+html[data-theme="dark"] .ind.w { background: #3a2a0f; }
+html[data-theme="dark"] .modal > .card > .row.sp { background: #16233a; }
+html[data-theme="dark"] .alert-row { background: var(--card-2); border-color: var(--bd); }
+html[data-theme="dark"] .kpi::before { background: linear-gradient(90deg, #2dd4bf, #60a5fa); }
+html[data-theme="dark"] .kpi b { background: linear-gradient(135deg, #93c5fd, #5eead4); -webkit-background-clip: text; background-clip: text; }
+html[data-theme="dark"] .cascade-root { color: #a5b4fc; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

@@ -1,6 +1,7 @@
 'use strict';
 /* سامانه جامع آمار بهداشت حرفه‌ای — رابط کاربری (بدون وابستگی خارجی، سازگار با CSP سخت‌گیرانه) */
 const S = { cat: null, me: null, csrf: null, per: null, periods: [], tab: null, ctrlTab: null, units: [], inbox: {}, online: navigator.onLine };
+try { const t = localStorage.getItem('amar.theme'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; } catch (e) { }
 const isMgrRole = (r) => r === 'responsible_ohs' || r === 'manager_ohs';
 const $app = document.getElementById('app');
 const FA = '۰۱۲۳۴۵۶۷۸۹', fa = (n) => String(n ?? '').replace(/\d/g, d => FA[d]);
@@ -84,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=20', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=22', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -179,11 +180,12 @@ async function renderShell() {
   clear($app); const tabs = TABS(); if (!S.tab || !tabs.some(t => t[0] === S.tab)) S.tab = tabs[0][0];
   const nav = h('nav', { class: 'tabs', 'aria-label': 'منوی اصلی' }, tabs.map(t => h('button', { class: S.tab === t[0] ? 'on' : '', 'data-icon': TAB_ICONS[t[0]] || '•', 'aria-current': S.tab === t[0] ? 'page' : null, on: { click: () => { S.tab = t[0]; renderShell(); } } }, h('span', { class: 'lbl' }, t[1]), t[3] ? h('span', { class: 'badge' }, fa(t[3])) : null)));
   const initials = (S.me.full_name || ' ').trim().split(/\s+/).slice(0, 2).map(x => x[0]).join('‌');
-  $view = h('main');
+  $view = h('main', { class: 'view-in' });
   $app.append(h('header', { class: 'top' },
     h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
     h('span', { id: 'net', class: 'net' }),
     h('div', { class: 'actions' },
+      (() => { const dark = document.documentElement.dataset.theme === 'dark'; return h('button', { class: 'theme', 'aria-label': dark ? 'حالت روشن' : 'حالت تیره', title: dark ? 'حالت روشن' : 'حالت تیره', on: { click: () => { const next = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = next; try { localStorage.setItem('amar.theme', next); } catch (e) { } renderShell(); } } }, dark ? '☀' : '☾'); })(),
       (() => { const n = isMgrRole(S.me.role) ? (S.inbox.scopeAlerts || 0) : (S.inbox.alerts || 0); return h('button', { class: 'alarm' + (n ? ' has' : ''), 'aria-label': 'هشدارهای آماری', title: 'هشدارهای آماری', on: { click: alertsDlg } }, '⚠', n ? h('span', { class: 'n' }, fa(n)) : null); })(),
       h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
       h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
@@ -303,7 +305,7 @@ async function viewEntry() {
   const reqBlocks = () => BLOCKS.filter(b => b.tables || visibleInds(b).length || !b.subs.every(s => st.hidden.has(s.key))).map(b => b.blk);
   const allConfirmed = () => reqBlocks().every(k => st.conf[k]);
   const saveConf = async () => { if (locked) return; const r = await api('POST', '/api/submit/confirmations', { period: S.per, unit: st.unit, confirmations: st.conf }); if (r.s === 200) st.conf = r.j.confirmations || st.conf; else toast(r.j.error || 'ذخیره تأیید بخش انجام نشد'); };
-  const drawPills = () => { clear(pills); for (const b of BLOCKS) { const p = prog(b); if (!b.tables && !visibleInds(b).length && b.subs.every(s => st.hidden.has(s.key))) continue; const ok = !!st.conf[b.blk]; pills.append(h('button', { class: 'pill' + (b.blk === st.blk ? ' on' : '') + (ok ? ' ok' : ''), on: { click: () => { st.blk = b.blk; sessionStorageSet('blk', b.blk); drawPills(); drawBody(); } } }, ok ? '✓ ' : '', b.title.replace(/^بخش\s*\S+\s*—\s*/, ''), h('span', { class: 'pr' }, b.tables ? (ok ? 'تأیید شد' : 'جدول تکمیلی') : fa(p) + '٪ تکمیل'))); } };
+  const drawPills = () => { clear(pills); for (const b of BLOCKS) { const p = prog(b); if (!b.tables && !visibleInds(b).length && b.subs.every(s => st.hidden.has(s.key))) continue; const ok = !!st.conf[b.blk]; const pill = h('button', { class: 'pill' + (b.blk === st.blk ? ' on' : '') + (ok ? ' ok' : ''), on: { click: () => { st.blk = b.blk; sessionStorageSet('blk', b.blk); drawPills(); drawBody(); } } }, ok ? '✓ ' : '', b.title.replace(/^بخش\s*\S+\s*—\s*/, ''), h('span', { class: 'pr' }, b.tables ? (ok ? 'تأیید شد' : 'جدول تکمیلی') : fa(p) + '٪ تکمیل')); pill.style.setProperty('--p', p + '%'); pills.append(pill); } };
   const rowEls = {};
   const drawBody = () => {
     clear(body); const b = BLOCKS.find(x => x.blk === st.blk); body.append(h('h2', {}, b.title));
@@ -465,7 +467,8 @@ async function viewDash() {
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده محاسبه شود'),
       h('div', { class: 'row' }, ['approved', 'county_approved', 'submitted', 'returned', 'draft'].map(k => h('span', { class: 'st ' + k }, `${(ST[k]||k).split('—')[0]}: ${fa(d.status[k]||0)}`)))));
     const kp = h('div', { class: 'kpis' }, d.kpis.map(k => { const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null, df = (pv !== null && v !== null && pv !== undefined) ? v - pv : null;
-      return h('div', { class: 'kpi' + (k.code === st.kpi ? ' on' : ''), tabindex: 0, role: 'button', on: { click: () => { st.kpi = k.code; load(); } } }, h('b', {}, v === null || v === undefined ? '—' : fa(v) + '٪'), h('span', {}, k.title), df !== null ? h('i', { class: df >= 0 ? 'up' : 'dn' }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(Math.round(df * 100) / 100)) + ' نسبت به ' + d.prev.label) : null); }));
+      const el = h('div', { class: 'kpi' + (k.code === st.kpi ? ' on' : ''), tabindex: 0, role: 'button', on: { click: () => { st.kpi = k.code; load(); }, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } }, h('b', {}, v === null || v === undefined ? '—' : fa(v) + '٪'), h('span', {}, k.title), df !== null ? h('i', { class: df >= 0 ? 'up' : 'dn' }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(Math.round(df * 100) / 100)) + ' نسبت به ' + d.prev.label) : null);
+      el.style.setProperty('--v', (v === null || v === undefined ? 0 : Math.max(0, Math.min(100, Number(v) || 0))) + '%'); return el; }));
     box.append(h('div', { class: 'card' }, kp));
     const rows = d.rows.map(x => ({ ...x, v: x.kpi[st.kpi] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
     const W = 420, BH = 26, H = rows.length * BH + 10, svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[st.kpi] });
