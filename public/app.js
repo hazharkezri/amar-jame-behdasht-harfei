@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=22', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=23', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -174,22 +174,49 @@ const TABS = () => {
   return [['entry', 'ورود آمار', true], ['records', 'جدول‌ها و فهرست‌ها', true], ['dash', 'داشبورد', mgr], ['report', 'گزارش و جمع', mgr], ['analytics', 'تحلیل و شاخص‌ها', mgr], ['appr', 'تأیید ارسال‌ها', mgr, S.inbox.pendingApprovals], ['users', 'کاربران و دسترسی', root, S.inbox.pendingUsers], ['control', 'مدیریت جامع', root], ['admin', 'مدیریت ستاد', root]].filter(t => t[2]);
 };
 const TAB_ICONS = { entry: '✎', records: '☰', dash: '📊', report: '📈', analytics: '📉', appr: '✓', users: '👥', control: '🛡', admin: '⚙' };
+const ICON_PATHS = {
+  entry: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  records: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  dash: 'M3 3v18h18M7 16v-5M12 16V7M17 16v-8',
+  report: 'M3 3v18h18M7 15l4-4 3 3 5-6',
+  analytics: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+  appr: 'M20 6 9 17l-5-5',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  control: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10ZM9 12l2 2 4-4',
+  admin: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4ZM19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.7 3h-4l-.3 2.1a7 7 0 0 0-1.7 1l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.3 2.1h4l.3-2.1a7 7 0 0 0 1.7-1l2.3 1 2-3.4-2-1.5c.07-.33.1-.66.1-1Z'
+};
+const menuIcon = (key) => svg('svg', { class: 'ico', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: ICON_PATHS[key] || 'M12 12h.01' }));
+const MENU_GROUPS = [
+  { label: 'ورود و ثبت', keys: ['entry', 'records'] },
+  { label: 'دیدگاه تحلیلی', keys: ['dash', 'report', 'analytics'] },
+  { label: 'تأیید و دسترسی', keys: ['appr', 'users'] },
+  { label: 'مدیریت ستاد', keys: ['control', 'admin'] }
+];
 let $view;
 async function renderShell() {
   const ib = await api('GET', '/api/inbox'); S.inbox = ib.j || {};
   clear($app); const tabs = TABS(); if (!S.tab || !tabs.some(t => t[0] === S.tab)) S.tab = tabs[0][0];
-  const nav = h('nav', { class: 'tabs', 'aria-label': 'منوی اصلی' }, tabs.map(t => h('button', { class: S.tab === t[0] ? 'on' : '', 'data-icon': TAB_ICONS[t[0]] || '•', 'aria-current': S.tab === t[0] ? 'page' : null, on: { click: () => { S.tab = t[0]; renderShell(); } } }, h('span', { class: 'lbl' }, t[1]), t[3] ? h('span', { class: 'badge' }, fa(t[3])) : null)));
+  const byKey = Object.fromEntries(tabs.map(t => [t[0], t]));
+  const closeSide = () => document.body.classList.remove('side-open');
+  const side = h('aside', { class: 'side', id: 'side', 'aria-label': 'منوی اصلی' },
+    h('div', { class: 'side-brand' }, h('span', { class: 'mark' }, 'آ'), h('span', {}, h('b', {}, 'سامانه جامع'), h('small', {}, 'آمار بهداشت حرفه‌ای'))),
+    MENU_GROUPS.map(g => h('div', { class: 'side-group' }, h('div', { class: 'side-label' }, g.label),
+      g.keys.filter(k => byKey[k]).map(k => h('button', { class: 'side-link' + (S.tab === k ? ' on' : ''), 'aria-current': S.tab === k ? 'page' : null, on: { click: () => { S.tab = k; closeSide(); renderShell(); } } },
+        menuIcon(k), h('span', { class: 'side-txt' }, byKey[k][1]), byKey[k][3] ? h('span', { class: 'side-badge' }, fa(byKey[k][3])) : null)))),
+    h('div', { class: 'side-foot' }, 'نسخه حرفه‌ای — نگاهی آرام به دادهها'));
   const initials = (S.me.full_name || ' ').trim().split(/\s+/).slice(0, 2).map(x => x[0]).join('‌');
-  $view = h('main', { class: 'view-in' });
-  $app.append(h('header', { class: 'top' },
-    h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
-    h('span', { id: 'net', class: 'net' }),
-    h('div', { class: 'actions' },
-      (() => { const dark = document.documentElement.dataset.theme === 'dark'; return h('button', { class: 'theme', 'aria-label': dark ? 'حالت روشن' : 'حالت تیره', title: dark ? 'حالت روشن' : 'حالت تیره', on: { click: () => { const next = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = next; try { localStorage.setItem('amar.theme', next); } catch (e) { } renderShell(); } } }, dark ? '☀' : '☾'); })(),
-      (() => { const n = isMgrRole(S.me.role) ? (S.inbox.scopeAlerts || 0) : (S.inbox.alerts || 0); return h('button', { class: 'alarm' + (n ? ' has' : ''), 'aria-label': 'هشدارهای آماری', title: 'هشدارهای آماری', on: { click: alertsDlg } }, '⚠', n ? h('span', { class: 'n' }, fa(n)) : null); })(),
-      h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
-      h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
-    nav, $view);
+  $view = h('main', { class: 'view-in' }, h('div', { class: 'crumb' }, h('span', {}, 'سامانه جامع'), h('span', { class: 'crumb-sep' }, '›'), h('span', { class: 'crumb-cur' }, byKey[S.tab][1])));
+  $app.append(side, h('div', { class: 'side-backdrop', on: { click: closeSide } }),
+    h('header', { class: 'top' },
+      h('button', { class: 'burger', 'aria-label': 'باز کردن منو', title: 'منو', on: { click: () => document.body.classList.toggle('side-open') } }, '☰'),
+      h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
+      h('span', { id: 'net', class: 'net' }),
+      h('div', { class: 'actions' },
+        (() => { const dark = document.documentElement.dataset.theme === 'dark'; return h('button', { class: 'theme', 'aria-label': dark ? 'حالت روشن' : 'حالت تیره', title: dark ? 'حالت روشن' : 'حالت تیره', on: { click: () => { const next = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = next; try { localStorage.setItem('amar.theme', next); } catch (e) { } renderShell(); } } }, dark ? '☀' : '☾'); })(),
+        (() => { const n = isMgrRole(S.me.role) ? (S.inbox.scopeAlerts || 0) : (S.inbox.alerts || 0); return h('button', { class: 'alarm' + (n ? ' has' : ''), 'aria-label': 'هشدارهای آماری', title: 'هشدارهای آماری', on: { click: alertsDlg } }, '⚠', n ? h('span', { class: 'n' }, fa(n)) : null); })(),
+        h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
+        h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
+    $view);
   updNet(); ({ entry: viewEntry, records: viewRecords, dash: viewDash, report: viewReport, analytics: viewAnalytics, appr: viewAppr, users: viewUsers, control: viewControl, admin: viewAdmin })[S.tab]();
 }
 async function logout() { await api('POST', '/api/logout', {}); S.me = null; S.csrf = null; renderLogin(); }
