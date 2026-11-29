@@ -89,7 +89,9 @@ function canDecide(actor, unitId) {
   if (!isManagerRole(actor.role) || !inScope(actor, unitId)) return false;
   return +unitId !== actor.unit_id || isRoot(unitOf(actor.unit_id));
 }
-const getSub = (per, unit) => db.prepare('SELECT * FROM submissions WHERE period_id=? AND unit_id=?').get(per, unit) || { period_id: per, unit_id: unit, status: 'draft', confirmations: '{}' };
+const getSub = (per, unit) => db.prepare('SELECT * FROM submissions WHERE period_id=? AND unit_id=?').get(per, unit) || { period_id: per, unit_id: unit, status: 'draft', confirmations: '{}', edit_requested: 0, edit_note: '' };
+// کاربر عادی فقط واحد خودش را لمس میکند؛ مسئولان در محدوده اختیارشان آزادند.
+const canUseUnit = (actor, unitId) => inScope(actor, unitId) && (isManagerRole(actor.role) || +unitId === actor.unit_id);
 function parseConfirmations(s) { try { return JSON.parse(s.confirmations || '{}') || {}; } catch { return {}; } }
 function unitCountyId(unitId) { let u = unitOf(unitId); while (u && u.type !== 'county' && u.parent_id != null) u = unitOf(u.parent_id); return u && u.type === 'county' ? u.id : null; }
 function needsCountyApproval(unitId) { const u = unitOf(unitId); return !!u && u.type !== 'county' && u.type !== 'university' && u.type !== 'country' && !!unitCountyId(unitId); }
@@ -757,23 +759,57 @@ R('POST', '/api/submit', (c) => {
   if (missing.length) return fail(c.res, 400, 'قبل از ارسال، همه بخش‌ها باید بررسی و تیک تأیید شوند.', { missing });
   const w = checkRules(vals);
   if (w.length) return fail(c.res, 409, 'خطاهای منطقی باید قبل از ارسال برطرف شوند.', { warnings: w });
-  db.prepare("INSERT INTO submissions(period_id,unit_id,status,confirmations,submitted_by,submitted_at,note) VALUES(?,?,'submitted',?,?,?,NULL) ON CONFLICT(period_id,unit_id) DO UPDATE SET status='submitted',submitted_by=excluded.submitted_by,submitted_at=excluded.submitted_at,note=NULL")
+  db.prepare("INSERT INTO submissions(period_id,unit_id,status,confirmations,submitted_by,submitted_at,note) VALUES(?,?,'submitted',?,?,?,NULL) ON CONFLICT(period_id,unit_id) DO UPDATE SET status='submitted',submitted_by=excluded.submitted_by,submitted_at=excluded.submitted_at,note=NULL,edit_requested=0,edit_requested_by=NULL,edit_requested_at=NULL,edit_note=NULL")
     .run(per.id, unit, JSON.stringify(conf), c.u.id, now());
   audit(c.u.id, 'submit', { period: per.id, unit, warnings: w.length }, c.ip); send(c.res, 200, { ok: true });
 });
 R('POST', '/api/submit/withdraw', (c) => {
-  const unit = +c.b.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
-  const s = getSub(+c.b.period, unit); if (s.status !== 'submitted') return fail(c.res, 400, 'فقط ارسال‌های منتظر تأیید اولیه قابل پس‌گرفتن هستند.');
-  db.prepare("UPDATE submissions SET status='draft',note=NULL WHERE period_id=? AND unit_id=?").run(s.period_id, s.unit_id); audit(c.u.id, 'withdraw', { period: s.period_id, unit }, c.ip); send(c.res, 200, { ok: true });
+  const per = db.prepare('SELECT * FROM periods WHERE id=?').get(+c.b.period), unit = +c.b.unit || c.u.unit_id;
+  if (!per || per.status !== 'open') return fail(c.res, 400, 'این دوره بسته است.');
+  if (!canUseUnit(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const s = getSub(per.id, unit); if (s.status !== 'submitted') return fail(c.res, 400, 'فقط ارسال‌های منتظر تأیید اولیه قابل پس‌گرفتن هستند.');
+  db.prepare("UPDATE submissions SET status='draft',note=NULL,edit_requested=0,edit_requested_by=NULL,edit_requested_at=NULL,edit_note=NULL WHERE period_id=? AND unit_id=?").run(per.id, unit);
+  audit(c.u.id, 'withdraw', { period: per.id, unit, reason: 'correction' }, c.ip); send(c.res, 200, { ok: true, status: 'draft' });
+});
+// درخواست اصلاح: وضعیت تأیید تغییر نمیکند، فقط مسئول بالادستی را مطلع میسازد تا ارسال را برگشت دهد.
+R('POST', '/api/submit/request-edit', (c) => {
+  const per = db.prepare('SELECT * FROM periods WHERE id=?').get(+c.b.period), unit = +c.b.unit || c.u.unit_id;
+  if (!per || per.status !== 'open') return fail(c.res, 400, 'این دوره بسته است.');
+  if (!canUseUnit(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const s = getSub(per.id, unit);
+  if (!['submitted', 'county_approved', 'approved'].includes(s.status)) return fail(c.res, 400, 'ارسال فعلی نیازی به درخواست اصلاح ندارد.');
+  if (s.edit_requested) return fail(c.res, 400, 'درخواست اصلاح قبلاً ثبت شده است و منتظر برگشت مسئول است.');
+  const note = str(c.b.note, 300);
+  db.prepare('UPDATE submissions SET edit_requested=1,edit_requested_by=?,edit_requested_at=?,edit_note=? WHERE period_id=? AND unit_id=?')
+    .run(c.u.id, now(), note, per.id, unit);
+  audit(c.u.id, 'edit_request', { period: per.id, unit, status: s.status, note }, c.ip);
+  send(c.res, 200, { ok: true, status: s.status });
+});
+R('POST', '/api/submit/cancel-edit-request', (c) => {
+  const per = db.prepare('SELECT * FROM periods WHERE id=?').get(+c.b.period), unit = +c.b.unit || c.u.unit_id;
+  if (!per || per.status !== 'open') return fail(c.res, 400, 'این دوره بسته است.');
+  if (!canUseUnit(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const s = getSub(per.id, unit);
+  if (!s.edit_requested) return fail(c.res, 400, 'درخواست اصلاح فعالی وجود ندارد.');
+  if (!isManagerRole(c.u.role) && s.edit_requested_by !== c.u.id) return fail(c.res, 403, 'فقط درخواستکننده یا مسئول می‌تواند آن را لغو کند.');
+  db.prepare('UPDATE submissions SET edit_requested=0,edit_requested_by=NULL,edit_requested_at=NULL,edit_note=NULL WHERE period_id=? AND unit_id=?').run(per.id, unit);
+  audit(c.u.id, 'edit_request_cancel', { period: per.id, unit }, c.ip);
+  send(c.res, 200, { ok: true, status: s.status });
 });
 R('GET', '/api/approvals', (c) => {
   if (!isManagerRole(c.u.role)) return fail(c.res, 403, 'اجازه ندارید.');
   const per = +c.q.period, ids = scopeOf(c.u).filter(i => canDecide(c.u, i));
   if (!ids.length) return send(c.res, 200, []);
-  const out = db.prepare(`SELECT u.id unit_id,u.name,u.type,COALESCE(s.status,'draft') status,s.confirmations,s.submitted_at,s.decided_at,s.note,(SELECT COUNT(*) FROM entries e WHERE e.period_id=? AND e.unit_id=u.id) filled
-    FROM units u LEFT JOIN submissions s ON s.unit_id=u.id AND s.period_id=? WHERE u.id IN (${inList(ids)}) ORDER BY u.id`).all(per, per, ...ids);
+  const out = db.prepare(`SELECT u.id unit_id,u.name,u.type,COALESCE(s.status,'draft') status,s.confirmations,s.submitted_at,s.decided_at,s.note,
+      s.edit_requested,s.edit_note,ur.full_name edit_requested_by_name,
+      (SELECT COUNT(*) FROM entries e WHERE e.period_id=? AND e.unit_id=u.id) filled
+    FROM units u
+    LEFT JOIN submissions s ON s.unit_id=u.id AND s.period_id=?
+    LEFT JOIN users ur ON ur.id=s.edit_requested_by
+    WHERE u.id IN (${inList(ids)}) ORDER BY u.id`).all(per, per, ...ids);
   for (const r of out) {
     r.canDecide = ['submitted', 'county_approved'].includes(r.status) && canDecideStage(c.u, r.unit_id, r.status);
+    r.canReturn = ['submitted', 'county_approved', 'approved'].includes(r.status);
     r.warnings = ['submitted', 'county_approved'].includes(r.status) ? checkRules(numVals(per, r.unit_id)).length : 0;
   }
   send(c.res, 200, out);
@@ -789,13 +825,13 @@ R('POST', '/api/approvals/decide', (c) => {
     const w = checkRules(numVals(per.id, unit));
     if (w.length) return fail(c.res, 409, 'قبل از تأیید، خطاهای منطقی باید برطرف شوند.', { warnings: w });
     const ns = nextApprovalStatus(unit, s.status);
-    db.prepare('UPDATE submissions SET status=?,decided_by=?,decided_at=?,note=NULL WHERE period_id=? AND unit_id=?').run(ns, c.u.id, now(), per.id, unit);
+    db.prepare('UPDATE submissions SET status=?,decided_by=?,decided_at=?,note=NULL,edit_requested=0,edit_requested_by=NULL,edit_requested_at=NULL,edit_note=NULL WHERE period_id=? AND unit_id=?').run(ns, c.u.id, now(), per.id, unit);
     audit(c.u.id, 'decision_approve', { period: per.id, unit, from: s.status, to: ns }, c.ip); return send(c.res, 200, { ok: true, status: ns });
   }
   if (act === 'return') {
     if (!['submitted', 'county_approved', 'approved'].includes(s.status)) return fail(c.res, 400, 'قابل برگشت نیست.');
     if (!note) return fail(c.res, 400, 'علت برگشت را بنویسید.');
-    db.prepare('UPDATE submissions SET status=?,decided_by=?,decided_at=?,note=? WHERE period_id=? AND unit_id=?').run('returned', c.u.id, now(), note, per.id, unit);
+    db.prepare('UPDATE submissions SET status=?,decided_by=?,decided_at=?,note=?,edit_requested=0,edit_requested_by=NULL,edit_requested_at=NULL,edit_note=NULL WHERE period_id=? AND unit_id=?').run('returned', c.u.id, now(), note, per.id, unit);
     audit(c.u.id, 'decision_return', { period: per.id, unit, from: s.status, note }, c.ip); return send(c.res, 200, { ok: true, status: 'returned' });
   }
   return fail(c.res, 400, 'عملیات نامعتبر.');
@@ -814,7 +850,7 @@ function alertsFor(actor, per, unit) {
   if (!per) return [];
   const ids = unit ? (inScope(actor, +unit) ? subtreeIds(+unit) : []) : scopeOf(actor);
   if (!ids.length) return [];
-  const subs = new Map(db.prepare(`SELECT unit_id,status,note,confirmations FROM submissions WHERE period_id=? AND unit_id IN (${inList(ids)})`).all(per, ...ids).map(s => [s.unit_id, s]));
+  const subs = new Map(db.prepare(`SELECT unit_id,status,note,confirmations,edit_requested,edit_note FROM submissions WHERE period_id=? AND unit_id IN (${inList(ids)})`).all(per, ...ids).map(s => [s.unit_id, s]));
   const fills = new Map(db.prepare(`SELECT unit_id,COUNT(*) n FROM entries WHERE period_id=? AND unit_id IN (${inList(ids)}) GROUP BY unit_id`).all(per, ...ids).map(r => [r.unit_id, r.n]));
   const out = [];
   for (const id of ids) {
@@ -823,6 +859,7 @@ function alertsFor(actor, per, unit) {
     const w = checkRules(numVals(per, id));
     if (w.length) out.push({ unit_id: id, unit_name: u.name, type: 'rule', severity: 'error', count: w.length, message: `${w.length} خطای منطقی نیاز به اصلاح دارد.` });
     if (st.status === 'returned') out.push({ unit_id: id, unit_name: u.name, type: 'returned', severity: 'error', count: 1, message: st.note || 'ارسال برگشت خورده و نیاز به اصلاح دارد.' });
+    if (st.edit_requested && ['submitted', 'county_approved', 'approved'].includes(st.status)) out.push({ unit_id: id, unit_name: u.name, type: 'edit_request', severity: 'error', count: 1, message: st.edit_note ? `درخواست اصلاح: ${st.edit_note}` : 'درخواست برگشت و اصلاح آمار ثبت شده است.' });
     if (st.status === 'draft' && n > 0) {
       const miss = requiredBlocks(u).filter(k => !parseConfirmations(st)[k]);
       if (miss.length) out.push({ unit_id: id, unit_name: u.name, type: 'confirm', severity: 'warn', count: miss.length, message: `${miss.length} بخش تأیید نشده است.` });
@@ -840,9 +877,13 @@ R('GET', '/api/alerts', (c) => {
   send(c.res, 200, { period: per, unit, alerts, counts });
 });
 R('GET', '/api/inbox', (c) => {
-  const o = { returned: 0, pendingApprovals: 0, pendingUsers: 0, alerts: 0, alertErrors: 0, scopeAlerts: 0, scopeAlertErrors: 0, note: null };
+  const o = { returned: 0, editRequested: 0, editNote: null, pendingApprovals: 0, pendingEditRequests: 0, pendingActions: 0, pendingUsers: 0, alerts: 0, alertErrors: 0, scopeAlerts: 0, scopeAlertErrors: 0, note: null };
   const per = (db.prepare("SELECT id FROM periods WHERE status='open' ORDER BY id DESC LIMIT 1").get() || {}).id;
-  if (per) { const s = getSub(per, c.u.unit_id); o.status = s.status; if (s.status === 'returned') { o.returned = 1; o.note = s.note; } o.period = per; }
+  if (per) {
+    const s = getSub(per, c.u.unit_id); o.status = s.status; o.period = per;
+    if (s.status === 'returned') { o.returned = 1; o.note = s.note; }
+    if (s.edit_requested) { o.editRequested = 1; o.editNote = s.edit_note || ''; }
+  }
   const own = alertsFor(c.u, per, c.u.unit_id);
   o.alerts = own.length; o.alertErrors = own.filter(a => a.severity === 'error').length;
   if (isManagerRole(c.u.role)) {
@@ -851,8 +892,12 @@ R('GET', '/api/inbox', (c) => {
     if (per) {
       const ids = scopeOf(c.u).filter(i => canDecide(c.u, i));
       if (ids.length) {
-        const rows = db.prepare(`SELECT unit_id,status FROM submissions WHERE period_id=? AND status IN ('submitted','county_approved') AND unit_id IN (${inList(ids)})`).all(per, ...ids);
-        o.pendingApprovals = rows.filter(r => canDecideStage(c.u, r.unit_id, r.status)).length;
+        const rows = db.prepare(`SELECT unit_id,status,edit_requested FROM submissions WHERE period_id=? AND status IN ('submitted','county_approved','approved') AND unit_id IN (${inList(ids)})`).all(per, ...ids);
+        const canApprove = (r) => ['submitted', 'county_approved'].includes(r.status) && canDecideStage(c.u, r.unit_id, r.status);
+        const requested = (r) => !!r.edit_requested;
+        o.pendingApprovals = rows.filter(canApprove).length;
+        o.pendingEditRequests = rows.filter(requested).length;
+        o.pendingActions = rows.filter(r => canApprove(r) || requested(r)).length;
       }
     }
     if (isRootMgr(c.u)) { const ids = scopeOf(c.u); o.pendingUsers = db.prepare(`SELECT COUNT(*) n FROM users WHERE status='pending' AND totp_ok=1 AND unit_id IN (${inList(ids)})`).get(...ids).n; }

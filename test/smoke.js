@@ -94,6 +94,17 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   r = await exA.call('GET', `/api/alerts?period=${per}`); assert(!r.j.alerts.some(a => a.type === 'rule' && a.unit_id === county('مهاباد').id), 'rule alert cleared');
   r = await exA.call('POST', '/api/submit', { period: per }); assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal((await put(exA, 'B1-C', 11)).s, 400, 'locked after submit');
+  // ----- درخواست اصلاح آمار ارسالشده
+  const mhId = county('مهاباد').id;
+  r = await exA.call('POST', '/api/submit/request-edit', { period: per, note: 'تعداد بازرسیها اشتباه است' }); assert.equal(r.s, 200, JSON.stringify(r.j));
+  r = await exA.call('GET', `/api/entries?period=${per}&unit=${mhId}`); assert.equal(r.j.submission.edit_requested, 1); assert.equal(r.j.submission.edit_note, 'تعداد بازرسیها اشتباه است');
+  assert.equal((await exA.call('POST', '/api/submit/request-edit', { period: per })).s, 400, 'duplicate edit request');
+  assert.equal((await exA.call('POST', '/api/submit/request-edit', { period: per, unit: county('اشنویه').id })).s, 403, 'cannot request for another unit');
+  r = await root.call('GET', `/api/approvals?period=${per}`); assert.equal(r.j.find(x => x.unit_id === mhId).edit_requested, 1);
+  assert((await root.call('GET', `/api/alerts?period=${per}`)).j.alerts.some(a => a.type === 'edit_request'), 'edit request alert');
+  assert((await root.call('GET', '/api/inbox')).j.pendingEditRequests >= 1);
+  r = await exA.call('POST', '/api/submit/cancel-edit-request', { period: per }); assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal((await exA.call('GET', `/api/entries?period=${per}&unit=${mhId}`)).j.submission.edit_requested, 0);
   r = await root.call('GET', `/api/approvals?period=${per}`); const mah = r.j.find(x => x.name === 'مهاباد'); assert.equal(mah.status, 'submitted'); assert(mah.warnings >= 0);
   assert.equal((await root.call('GET', '/api/inbox')).j.pendingApprovals, 1);
   const mgr = client(); await login(mgr, N.mgr, 'Abcdefghij12', reg.mgr.secret, 1);
@@ -110,7 +121,8 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal((await mgr.call('POST', '/api/units', { parent_id: county('مهاباد').id, name: 'تست' })).s, 403, 'mgr cannot add unit');
   r = await mgr.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'approve' }); assert.equal(r.s, 403, 'manager cannot approve own unit');
   r = await root.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'return' }); assert.equal(r.s, 400, 'note required');
-  r = await root.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'return', note: 'عدد کارگاه‌های بازرسی‌شده را بررسی کنید' }); assert.equal(r.s, 200);
+  r = await root.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'return', note: 'عدد کارگاههای بازرسیشده را بررسی کنید' }); assert.equal(r.s, 200);
+  assert.equal((await exA.call('GET', `/api/entries?period=${per}&unit=${mhId}`)).j.submission.edit_requested, 0, 'return clears edit request');
   assert.equal((await exA.call('GET', '/api/inbox')).j.returned, 1);
   assert.equal((await put(exA, 'B1-P', 5)).s, 200, 'editable after return');
   assert.equal((await exA.call('POST', '/api/submit/confirmations', { period: per, confirmations: confAll })).s, 200);
@@ -118,7 +130,6 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal((await root.call('POST', '/api/approvals/decide', { period: per, unit: county('مهاباد').id, action: 'approve' })).s, 200);
   assert.equal((await put(exA, 'B1-C', 12)).s, 400, 'approved = locked');
   // ----- مدیریت جامع: دسترسی/root و ویرایش دادههای قفلشده و تأیید کارگاهها
-  const mhId = county('مهاباد').id;
   for (const [cl, nm] of [[exA, 'expert'], [mgr, 'manager']]) {
     assert.equal((await cl.call('GET', `/api/admin/entries?period=${per}&unit=${mhId}`)).s, 403, nm + ' admin entries read');
     assert.equal((await cl.call('PUT', '/api/admin/entries', { period: per, unit: mhId, ind: 'B1-Q', value: 1 })).s, 403, nm + ' admin entries edit');
@@ -150,6 +161,11 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal(r.j.report[0]['PCT-B'], Math.round(25 / 70 * 10000) / 100);
   r = await root.call('GET', `/api/rollup?period=${per}&unit=${uni.id}&approved=1`); assert.equal(r.j.sums[0]['B1-C'], 10);
   r = await root.call('GET', `/api/dashboard?period=${per}`); assert.equal(r.j.status.approved, 1); assert.equal(r.j.rows.length, 19); assert.equal(r.j.total['PCT-B'], 35.71);
+  // درخواست اصلاح حتی پس از تأیید نهایی ممکن است، ولی وضعیت تأیید را تغییر نمیدهد.
+  r = await exA.call('POST', '/api/submit/request-edit', { period: per, note: 'اصلاح پس از تأیید نهایی' }); assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal((await exA.call('GET', `/api/entries?period=${per}&unit=${mhId}`)).j.submission.status, 'approved', 'request does not change status');
+  assert.equal((await root.call('GET', '/api/inbox')).j.pendingEditRequests, 1);
+  assert.equal((await exA.call('POST', '/api/submit/cancel-edit-request', { period: per })).s, 200);
   r = await root.call('POST', '/api/units', { parent_id: mhId, name: 'مرکز خدمات جامع سلامت تست' }); assert.equal(r.s, 200, JSON.stringify(r.j)); const centerId = r.j.id;
   r = await root.call('GET', `/api/rollup?period=${per}&unit=${centerId}`); assert.equal(r.s, 200); assert.equal(r.j.cols[0].id, centerId);
   r = await root.call('GET', `/api/rollup?period=${per}&unit=${mhId}`); const before = r.j.sums[0]['B1-C'] || 0;

@@ -82,4 +82,20 @@ try {
     });
   }
 } catch (e) { console.error('submissions migration failed', e); }
+// مهاجرت: درخواست اصلاح آمار ارسالشده (بدون تغییر وضعیت تا زمان برگشت توسط مسئول)
+try {
+  db.exec('ALTER TABLE submissions ADD COLUMN edit_requested INTEGER DEFAULT 0');
+} catch (e) { }
+try {
+  db.exec('ALTER TABLE submissions ADD COLUMN edit_requested_by INTEGER');
+} catch (e) { }
+try {
+  db.exec('ALTER TABLE submissions ADD COLUMN edit_requested_at INTEGER');
+} catch (e) { }
+try {
+  db.exec('ALTER TABLE submissions ADD COLUMN edit_note TEXT');
+} catch (e) { }
+try {
+  db.exec('CREATE INDEX IF NOT EXISTS ix_sub_edit_request ON submissions(period_id,edit_requested)');
+} catch (e) { }
 module.exports = { db, audit, verifyAudit, subtreeIds, inList, tx };

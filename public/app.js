@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=23', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=24', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -171,7 +171,7 @@ function regForm(box) {
 // ---------- قالب اصلی
 const TABS = () => {
   const mgr = isMgrRole(S.me.role), root = mgr && !S.me.unit.parent_id;
-  return [['entry', 'ورود آمار', true], ['records', 'جدول‌ها و فهرست‌ها', true], ['dash', 'داشبورد', mgr], ['report', 'گزارش و جمع', mgr], ['analytics', 'تحلیل و شاخص‌ها', mgr], ['appr', 'تأیید ارسال‌ها', mgr, S.inbox.pendingApprovals], ['users', 'کاربران و دسترسی', root, S.inbox.pendingUsers], ['control', 'مدیریت جامع', root], ['admin', 'مدیریت ستاد', root]].filter(t => t[2]);
+  return [['entry', 'ورود آمار', true], ['records', 'جدول‌ها و فهرست‌ها', true], ['dash', 'داشبورد', mgr], ['report', 'گزارش و جمع', mgr], ['analytics', 'تحلیل و شاخص‌ها', mgr], ['appr', 'تأیید ارسال‌ها', mgr, S.inbox.pendingActions], ['users', 'کاربران و دسترسی', root, S.inbox.pendingUsers], ['control', 'مدیریت جامع', root], ['admin', 'مدیریت ستاد', root]].filter(t => t[2]);
 };
 const TAB_ICONS = { entry: '✎', records: '☰', dash: '📊', report: '📈', analytics: '📉', appr: '✓', users: '👥', control: '🛡', admin: '⚙' };
 const ICON_PATHS = {
@@ -229,7 +229,7 @@ function accountDlg() {
   const m = modal('حساب من', h('div', {}, h('p', {}, S.me.full_name, ' — کد ملی: ••••••', S.me.nid_last4, h('br'), S.me.unit.name),
     h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out); const r = await api('POST', '/api/password', { old_password: o.value, new_password: n.value }); out.append(r.s === 200 ? msg('ok', 'رمز تغییر کرد.') : msg('err', r.j.error)); } } }, field('رمز فعلی', o), field('رمز جدید (حداقل ۱۲ کاراکتر، حرف و عدد)', n), out, h('button', { class: 'b' }, 'تغییر رمز'))));
 }
-const ALERT_LABEL = { rule: 'خطای منطقی', returned: 'برگشت خورده', confirm: 'نقص تأیید', empty: 'فاقد آمار' };
+const ALERT_LABEL = { rule: 'خطای منطقی', returned: 'برگشت خورده', edit_request: 'درخواست اصلاح', confirm: 'نقص تأیید', empty: 'فاقد آمار' };
 async function alertsDlg() {
   const body = h('div', { class: 'alerts' }, msg('ok', 'در حال بررسی هشدارها…'));
   const m = modal('هشدارهای آماری', body, true);
@@ -239,7 +239,10 @@ async function alertsDlg() {
   const j = r.j;
   body.append(h('p', { class: 'hint' }, `جمع هشدارها: ${fa(j.counts.total)} — خطا: ${fa(j.counts.error)} — نقص: ${fa(j.counts.warn)}`));
   if (!j.alerts.length) { body.append(msg('ok', 'هیچ هشدار فعالی وجود ندارد.')); return; }
-  for (const a of j.alerts) body.append(h('div', { class: 'alert-row ' + a.severity }, h('b', {}, a.unit_name), h('span', {}, a.message), h('span', { class: 'pillx' }, ALERT_LABEL[a.type] || a.type)));
+  for (const a of j.alerts) body.append(h('div', { class: 'alert-row ' + a.severity },
+    h('b', {}, a.unit_name), h('span', {}, a.message),
+    a.type === 'edit_request' && isMgrRole(S.me.role) ? h('button', { class: 'b sm sec', on: { click: () => { m.remove(); S.tab = 'appr'; renderShell(); } } }, 'بررسی درخواست') : null,
+    h('span', { class: 'pillx' }, ALERT_LABEL[a.type] || a.type)));
 }
 const periodSel = (onch) => { const s = h('select', { on: { change: () => { S.per = +s.value; onch(); } } }, S.periods.map(p => h('option', { value: p.id, selected: p.id === S.per }, p.label + (p.status === 'closed' ? ' (بسته)' : '')))); return s; };
 const unitSel = (cur, onch, filter) => { const s = h('select', { on: { change: () => onch(+s.value) } }, S.units.filter(filter || (() => true)).map(u => h('option', { value: u.id, selected: u.id === cur }, '— '.repeat(depth(u)) + u.name))); return s; };
@@ -305,23 +308,101 @@ function cascadeSel(cur, onch) {
 async function viewEntry() {
   const parseConf = (c) => { try { return JSON.parse(c || '{}') || {}; } catch { return {}; } };
   const st = { unit: S.me.unit_id, blk: sessionStorageGet('blk') || BLOCKS[0].blk, V: {}, sub: {}, conf: {}, hidden: new Set(), warnEl: null };
+  let locked = false;
   const loadUnit = async (u) => { st.unit = u; const [en_, pf] = await Promise.all([api('GET', `/api/entries?period=${S.per}&unit=${u}`), api('GET', '/api/profile')]); if (en_.s !== 200) { $view.append(msg('err', en_.j.error || 'خطا')); return false; } st.V = en_.j.values; st.sub = en_.j.submission; st.conf = parseConf(st.sub.confirmations); st.hidden = new Set(pf.j.hidden || []); return true; };
   if (!(await loadUnit(st.unit))) return;
   const per = S.periods.find(p => p.id === S.per) || { status: 'closed', label: '' };
-  const locked = per.status !== 'open' || ['submitted', 'county_approved', 'approved'].includes(st.sub.status);
+  syncLock();
   // اعمال صف آفلاین روی نمایش
   for (const q of qGet()) if (q.period === S.per && (q.unit || S.me.unit_id) === st.unit) st.V[q.ind] = q.value;
   const head = h('div'), pills = h('div', { class: 'pills' }), body = h('div'), warn = h('div', { class: 'warnbox' });
   $view.append(head, pills, body, warn);
+  function syncLock() { locked = per.status !== 'open' || ['submitted', 'county_approved', 'approved'].includes(st.sub.status); }
+  function redraw() { drawHead(); drawPills(); drawBody(); drawWarn(); }
+  async function refresh() { await loadUnit(st.unit); syncLock(); redraw(); }
+  function jumpToBlock(blk) { st.blk = blk; sessionStorageSet('blk', blk); redraw(); }
+  function focusWarn(w, m) {
+    if (m) m.remove();
+    const b = BLOCKS.find(bb => bb.subs.some(s => s.inds.includes(w.a)));
+    if (b) { st.blk = b.blk; sessionStorageSet('blk', b.blk); drawPills(); drawBody(); drawWarn(); }
+    const el = document.getElementById('r-' + w.a);
+    if (el) {
+      const dt = el.closest('details'); if (dt) dt.open = true;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const inp = el.querySelector('input'); if (inp && !inp.disabled) setTimeout(() => inp.focus({ preventScroll: true }), 60);
+    }
+  }
   const visibleInds = (b) => b.subs.filter(s => !st.hidden.has(s.key)).flatMap(s => s.inds).filter(i => IND[i].kind === 'num');
   const prog = (b) => { const l = visibleInds(b); return l.length ? Math.round(100 * l.filter(i => st.V[i] !== undefined && st.V[i] !== '').length / l.length) : 0; };
+  async function doWithdraw() {
+    const r = await api('POST', '/api/submit/withdraw', { period: S.per, unit: st.unit });
+    if (r.s !== 200) return toast(r.j.error || 'پسگیری ارسال ممکن نشد.');
+    toast('ارسال پس گرفته شد؛ اکنون هر بخش قابل ویرایش است ✓');
+    await refresh();
+  }
+  function editRequestDlg() {
+    const note = h('textarea', { rows: 3, placeholder: 'مثلاً: تعداد کارگاههای بازرسی‌شده اشتباه ثبت شد.' }), out = h('div');
+    const send = h('button', { class: 'b', on: { click: async () => {
+      send.disabled = true; clear(out);
+      const r = await api('POST', '/api/submit/request-edit', { period: S.per, unit: st.unit, note: note.value });
+      send.disabled = false;
+      if (r.s !== 200) return out.append(msg('err', r.j.error || 'درخواست ثبت نشد.'));
+      m.remove(); toast('درخواست اصلاح ثبت شد؛ منتظر برگشت مسئول باشید ✓'); await refresh();
+    } } }, 'ثبت درخواست');
+    const m = modal('درخواست برگشت و اصلاح آمار', h('div', {},
+      msg('info', 'وضعیت تأیید تغییر نمیکند؛ فقط مسئول بالادستی مطلع میشود تا ارسال را برگشت دهد. پس از برگشت، هر بخش جداگانه قابل ویرایش و دوباره قابل ارسال است.'),
+      field('علت اصلاح (برای مسئول، اختیاری ولی مفید)', note), out, h('div', { class: 'row' }, send, h('button', { class: 'b sec', on: { click: () => m.remove() } }, 'انصراف'))));
+  }
+  async function doCancelRequest() {
+    const r = await api('POST', '/api/submit/cancel-edit-request', { period: S.per, unit: st.unit });
+    if (r.s !== 200) return toast(r.j.error || 'لغو درخواست ممکن نشد.');
+    toast('درخواست اصلاح لغو شد.'); await refresh();
+  }
+  function correctionCard(s, per) {
+    if (s === 'draft') return null;
+    const pending = !!st.sub.edit_requested, canAct = per.status === 'open';
+    const reason = (pending ? st.sub.edit_note : s === 'returned' ? st.sub.note : '') || '';
+    let title, desc, tone, actions = [];
+    if (s === 'returned') {
+      tone = 'returned';
+      title = 'آمار برگشت خورده؛ اصلاح آزاد است';
+      desc = 'مسئول، ارسال شما را برای اصلاح برگشت داده است. مقدارها و ردیفهای جدول را در هر بخش ویرایش کنید، تیک تأیید بخشها را تازه بزنید و دوباره ارسال نمایید.';
+      actions.push(h('button', { class: 'b', on: { click: () => jumpToBlock(reqBlocks()[0] || BLOCKS[0].blk) } }, 'شروع اصلاح'));
+    } else if (s === 'submitted') {
+      tone = 'submitted';
+      title = pending ? 'درخواست اصلاح شما ثبت شد' : 'ارسال شد، ولی هنوز قابل اصلاح است';
+      desc = pending
+        ? 'درخواست شما نزد مسئول بالادستی ثبت شده است. تا زمان برگشت، دادهها قفل میمانند؛ پس از برگشت میتوانید هر بخش را جداگانه ویرایش کنید.'
+        : 'اگر عددها یا ردیفهای جدول را اشتباه وارد کردهاید، ارسال را پس بگیرید تا ویرایش هر بخش آزاد شود. هیچ سابقهای پاک نمیشود.';
+      if (!pending && canAct) actions.push(h('button', { class: 'b', on: { click: doWithdraw } }, 'بازگشت به ویرایش'));
+      if (pending && canAct) actions.push(h('button', { class: 'b sec', on: { click: doCancelRequest } }, 'لغو درخواست'));
+    } else {
+      tone = 'approved';
+      title = pending ? 'درخواست اصلاح در انتظار مسئول است' : 'آمار تأییدشده است؛ درخواست اصلاح بدهید';
+      desc = pending
+        ? 'مسئول بالادستی درخواست شما را دید. تا زمان برگشت، دادهها به منظور حفظ سابقه تأیید قفل میمانند.'
+        : 'برای حفظ سابقه تأییدها، ویرایش مستقیم قفل است. علت اشتباه را ثبت کنید تا مسئول، ارسال را برگشت دهد و سپس هر بخش جداگانه قابل اصلاح شود.';
+      if (!pending && canAct) actions.push(h('button', { class: 'b', on: { click: editRequestDlg } }, 'درخواست برگشت و اصلاح'));
+      if (pending && canAct) actions.push(h('button', { class: 'b sec', on: { click: doCancelRequest } }, 'لغو درخواست'));
+    }
+    const jumps = reqBlocks().map(k => {
+      const b = BLOCKS.find(x => x.blk === k), label = b ? b.title.replace(/^بخش\s*\S+\s*—\s*/, '') : k;
+      return h('button', { class: 'jump' + (k === st.blk ? ' on' : ''), title: 'رفتن به ' + label, on: { click: () => jumpToBlock(k) } }, label, h('small', {}, st.conf[k] ? '✓ تأیید' : 'ویرایش'));
+    });
+    return h('section', { class: 'correction tone-' + tone, 'aria-label': 'اصلاح آمار' },
+      h('div', { class: 'correction-ic' }, menuIcon(s === 'returned' ? 'appr' : 'entry')),
+      h('div', { class: 'correction-main' },
+        h('div', { class: 'correction-top' }, h('b', {}, title), h('span', { class: 'correction-badge' }, S.cat.statusFa[s] || s)),
+        h('p', {}, desc),
+        reason ? h('div', { class: 'correction-note' }, h('b', {}, pending ? 'علت درخواست شما: ' : 'علت برگشت مسئول: '), reason) : null,
+        h('div', { class: 'sec-jump' }, h('small', {}, 'دسترسی سریع به بخشها:'), jumps),
+        h('div', { class: 'row correction-acts' }, actions),
+        !canAct ? h('div', { class: 'correction-note' }, 'دوره بسته است؛ تا زمانی که مسئول آن را باز نکند، اصلاح یا درخواست اصلاح ممکن نیست.') : null));
+  }
   const drawHead = () => {
     clear(head); const s = st.sub.status || 'draft';
-    head.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, 'ورود آمار — ', (S.units.find(u=>u.id===st.unit)||{}).name || S.me.unit.name), h('div', {}, 'وضعیت: ', h('span', { class: 'st ' + s }, S.cat.statusFa[s]))), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, (v) => { loadUnit(v).then(() => { drawHead(); drawPills(); drawBody(); drawWarn(); }); }) : null, h('span', {}, 'دوره: '), periodSel(() => renderShell()))),
-      s === 'returned' && st.sub.note ? msg('warn', 'برگشت از مسئول: ' + st.sub.note) : null,
-      s === 'approved' ? msg('ok', 'آمار این دوره تأیید نهایی و قفل شده است. برای اصلاح، مسئول بالادستی باید آن را برگشت دهد.') : null,
-      s === 'submitted' ? h('div', {}, msg('info', 'آمار ارسال شد و منتظر تأیید مسئول شهرستان است؛ ویرایش قفل است.'), h('button', { class: 'b sec sm', on: { click: async () => { const r = await api('POST', '/api/submit/withdraw', { period: S.per, unit: st.unit }); if (r.s === 200) renderShell(); else toast(r.j.error); } } }, 'پس‌گرفتن ارسال برای اصلاح')) : null,
-      s === 'county_approved' ? msg('ok', 'آمار در سطح شهرستان تأیید شده و منتظر تأیید نهایی دانشگاه است.') : null,
+    head.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, 'ورود آمار — ', (S.units.find(u=>u.id===st.unit)||{}).name || S.me.unit.name), h('div', {}, 'وضعیت: ', h('span', { class: 'st ' + s }, S.cat.statusFa[s]))), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, (v) => { loadUnit(v).then(() => { syncLock(); redraw(); }); }) : null, h('span', {}, 'دوره: '), periodSel(() => renderShell()))),
+      correctionCard(s, per),
       (!locked ? (() => { const miss = reqBlocks().filter(k => !st.conf[k]).length; const ws = warnings(Object.fromEntries(Object.entries(st.V).map(([k, v]) => [k, Number(en(v)) || 0]))).length; if (!miss && !ws) return msg('ok', 'همه بخش‌ها تأیید شده‌اند و خطای منطقی فعالی دیده نشد.'); return msg(miss || ws ? 'warn' : 'ok', `وضعیت ارسال: ${fa(reqBlocks().length - miss)} از ${fa(reqBlocks().length)} بخش تأیید شده، ${fa(ws)} خطای منطقی.`); })() : null),
       per.status !== 'open' ? (S.periods.length
         ? msg('warn', (per.label ? `دوره‌ی «${per.label}» بسته است.` : 'این دوره بسته است.') + (isMgrRole(S.me.role) ? ' برای ورود آمار، از بخش «مدیریت ستاد» آن را باز کنید.' : ' برای ورود آمار باید دوره باز شود.'))
@@ -332,7 +413,7 @@ async function viewEntry() {
   const reqBlocks = () => BLOCKS.filter(b => b.tables || visibleInds(b).length || !b.subs.every(s => st.hidden.has(s.key))).map(b => b.blk);
   const allConfirmed = () => reqBlocks().every(k => st.conf[k]);
   const saveConf = async () => { if (locked) return; const r = await api('POST', '/api/submit/confirmations', { period: S.per, unit: st.unit, confirmations: st.conf }); if (r.s === 200) st.conf = r.j.confirmations || st.conf; else toast(r.j.error || 'ذخیره تأیید بخش انجام نشد'); };
-  const drawPills = () => { clear(pills); for (const b of BLOCKS) { const p = prog(b); if (!b.tables && !visibleInds(b).length && b.subs.every(s => st.hidden.has(s.key))) continue; const ok = !!st.conf[b.blk]; const pill = h('button', { class: 'pill' + (b.blk === st.blk ? ' on' : '') + (ok ? ' ok' : ''), on: { click: () => { st.blk = b.blk; sessionStorageSet('blk', b.blk); drawPills(); drawBody(); } } }, ok ? '✓ ' : '', b.title.replace(/^بخش\s*\S+\s*—\s*/, ''), h('span', { class: 'pr' }, b.tables ? (ok ? 'تأیید شد' : 'جدول تکمیلی') : fa(p) + '٪ تکمیل')); pill.style.setProperty('--p', p + '%'); pills.append(pill); } };
+  const drawPills = () => { clear(pills); for (const b of BLOCKS) { const p = prog(b); if (!b.tables && !visibleInds(b).length && b.subs.every(s => st.hidden.has(s.key))) continue; const ok = !!st.conf[b.blk]; const pill = h('button', { class: 'pill' + (b.blk === st.blk ? ' on' : '') + (ok ? ' ok' : ''), on: { click: () => jumpToBlock(b.blk) } }, ok ? '✓ ' : '', b.title.replace(/^بخش\s*\S+\s*—\s*/, ''), h('span', { class: 'pr' }, b.tables ? (ok ? 'تأیید شد' : 'جدول تکمیلی') : fa(p) + '٪ تکمیل')); pill.style.setProperty('--p', p + '%'); pills.append(pill); } };
   const rowEls = {};
   const drawBody = () => {
     clear(body); const b = BLOCKS.find(x => x.blk === st.blk); body.append(h('h2', {}, b.title));
@@ -388,7 +469,7 @@ async function viewEntry() {
     for (const el of document.querySelectorAll('.ind.w')) el.classList.remove('w');
     clear(warn); if (!w.length) return;
     for (const x of w) for (const id of [x.a]) if (rowEls[id]) rowEls[id].classList.add('w');
-    warn.append(h('div', { class: 'msg err' }, h('b', {}, `${fa(w.length)} خطای منطقی: `), 'این موارد باید قبل از ارسال برطرف شوند. ', h('details', { open: true }, h('summary', {}, 'نمایش خطاها'), h('ul', {}, w.map(x => h('li', {}, h('a', { href: '#', on: { click: (e) => { e.preventDefault(); const b = BLOCKS.find(bb => bb.subs.some(s => s.inds.includes(x.a))); if (b && b.blk !== st.blk) { st.blk = b.blk; drawPills(); drawBody(); } const el = document.getElementById('r-' + x.a); if (el) { const dt = el.closest('details'); if (dt) dt.open = true; el.scrollIntoView({ block: 'center' }); } } } }, warnText(x)))))))); }
+    warn.append(h('div', { class: 'msg err' }, h('b', {}, `${fa(w.length)} خطای منطقی: `), 'با کلیک بر هر خطا مستقیماً به همان شاخص در بخش مربوط میروید. ', h('details', { open: true }, h('summary', {}, 'نمایش خطاها'), h('ul', {}, w.map(x => h('li', {}, h('a', { href: '#', on: { click: (e) => { e.preventDefault(); focusWarn(x); } } }, warnText(x)))))))); }
   async function histDlg(id) {
     const r = await api('GET', `/api/history?period=${S.per}&ind=${encodeURIComponent(id)}&unit=${st.unit}`);
     modal('تاریخچه‌ی تغییرات', h('div', {}, h('p', { class: 'mut' }, IND[id].title), r.j.length ? h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'زمان'), h('th', {}, 'کاربر'), h('th', {}, 'قبلی'), h('th', {}, 'جدید')), r.j.map(x => h('tr', {}, h('td', {}, when(x.ts)), h('td', {}, x.full_name), h('td', {}, fa(x.old ?? '—')), h('td', {}, fa(x.new || '(پاک شد)'))))) : 'تغییری ثبت نشده.'));
@@ -400,7 +481,7 @@ async function viewEntry() {
     if (r.s === 200) { toast('ارسال شد ✓'); return renderShell(); }
     if (r.s === 409) {
       const ws = r.j.warnings || warnings(Object.fromEntries(Object.entries(st.V).map(([k, v]) => [k, Number(en(v)) || 0])));
-      modal('خطاهای منطقی — قبل از ارسال برطرف کنید', h('div', {}, msg('err', 'این موارد باید اصلاح شوند؛ ارسال تا رفع خطا ممکن نیست.'), h('ul', {}, ws.map(w => h('li', {}, warnText(w))))));
+      const m = modal('خطاهای منطقی — قبل از ارسال برطرف کنید', h('div', {}, msg('err', 'این موارد باید اصلاح شوند؛ ارسال تا رفع خطا ممکن نیست. با کلیک بر هر مورد، مستقیماً به شاخص مربوط میروید.'), h('ul', {}, ws.map(w => h('li', {}, h('a', { href: '#', on: { click: (e) => { e.preventDefault(); focusWarn(w, m); } } }, warnText(w)))))));
       return;
     }
     if (r.s === 400 && r.j.missing) { toast('بخش‌های تأییدنشده باقی مانده است.'); drawPills(); drawBody(); return; }
@@ -544,12 +625,14 @@ async function viewAppr() {
   const ST = S.cat.statusFa, per = S.periods.find(p => p.id === S.per);
   box.append(h('div', { class: 'row sp' }, h('h1', {}, 'تأیید ارسال‌ها'), periodSel(() => renderShell())), h('div', {}, r.j.length ? null : h('p', { class: 'mut' }, 'واحدی برای تأیید در محدوده‌ی شما نیست.')),
     h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['واحد', 'وضعیت', 'خانه‌های پرشده', 'هشدار', 'زمان ارسال', ''].map(x => h('th', {}, x))),
-      r.j.map(x => h('tr', {}, h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, ST[x.status].split('—')[0])), h('td', {}, fa(x.filled)), h('td', {}, x.warnings ? fa(x.warnings) : '—'), h('td', {}, when(x.submitted_at)),
-        h('td', {}, h('div', { class: 'row' }, x.filled ? h('button', { class: 'b sm sec', on: { click: () => viewUnit(x) } }, 'مشاهده') : null, x.canDecide && per.status === 'open' ? h('button', { class: 'b sm', on: { click: () => decide(x, 'approve') } }, 'تأیید مرحله') : null, ['submitted', 'county_approved', 'approved'].includes(x.status) && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', on: { click: () => decide(x, 'return') } }, 'برگشت') : null, x.status !== 'draft' && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', title: 'حذف وضعیت ارسال و بازگشت به پیشنویس', on: { click: async () => { if (!confirm(`ارسال واحد «${x.name}» حذف شود و دوباره پیشنویس گردد؟`)) return; const r2 = await api('DELETE', '/api/submissions', { period: S.per, unit: x.unit_id }); if (r2.s === 200) renderShell(); else toast(r2.j.error); } } }, 'حذف ارسال') : null)))))));
+      r.j.map(x => h('tr', {}, h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, ST[x.status].split('—')[0]), x.edit_requested ? h('span', { class: 'req-tag', title: x.edit_note || x.edit_requested_by_name || '' }, 'درخواست اصلاح') : null), h('td', {}, fa(x.filled)), h('td', {}, x.warnings ? fa(x.warnings) : '—'), h('td', {}, when(x.submitted_at)),
+        h('td', {}, h('div', { class: 'row' }, x.filled ? h('button', { class: 'b sm sec', on: { click: () => viewUnit(x) } }, 'مشاهده') : null, x.canDecide && per.status === 'open' ? h('button', { class: 'b sm', on: { click: () => decide(x, 'approve') } }, 'تأیید مرحله') : null, ['submitted', 'county_approved', 'approved'].includes(x.status) && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', on: { click: () => decide(x, 'return') } }, x.edit_requested ? 'برگشت و اصلاح' : 'برگشت') : null, x.status !== 'draft' && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', title: 'حذف وضعیت ارسال و بازگشت به پیشنویس', on: { click: async () => { if (!confirm(`ارسال واحد «${x.name}» حذف شود و دوباره پیشنویس گردد؟`)) return; const r2 = await api('DELETE', '/api/submissions', { period: S.per, unit: x.unit_id }); if (r2.s === 200) renderShell(); else toast(r2.j.error); } } }, 'حذف ارسال') : null)))))));
   async function decide(x, act) {
     if (act === 'approve') { if (x.warnings) { toast('ابتدا خطاهای منطقی این واحد باید برطرف شود.'); return; } const r2 = await api('POST', '/api/approvals/decide', { period: S.per, unit: x.unit_id, action: 'approve' }); if (r2.s === 200) { toast(r2.j.status === 'approved' ? 'تأیید نهایی شد ✓' : 'تأیید مرحله ثبت شد ✓'); renderShell(); } else toast(r2.j.error || 'خطا'); return; }
-    const note = h('textarea', { rows: 3, placeholder: 'علت برگشت (الزامی)' }), out = h('div');
-    const m = modal('برگشت برای اصلاح — ' + x.name, h('div', {}, note, out, h('button', { class: 'b red', on: { click: async () => { const r2 = await api('POST', '/api/approvals/decide', { period: S.per, unit: x.unit_id, action: 'return', note: note.value }); if (r2.s === 200) { m.remove(); renderShell(); } else out.append(msg('err', r2.j.error)); } } }, 'برگشت دادن')));
+    const note = h('textarea', { rows: 3, placeholder: 'علت برگشت (الزامی)' }, x.edit_requested ? (x.edit_note || '') : ''), out = h('div');
+    const m = modal('برگشت برای اصلاح — ' + x.name, h('div', {},
+      x.edit_requested ? msg('info', 'درخواست اصلاح کارشناس ثبت شده است. علت پیشنهادی او در کادر زیر آورده شد؛ میتوانید آن را ویرایش کنید.') : null,
+      note, out, h('button', { class: 'b red', on: { click: async () => { const r2 = await api('POST', '/api/approvals/decide', { period: S.per, unit: x.unit_id, action: 'return', note: note.value }); if (r2.s === 200) { m.remove(); renderShell(); } else out.append(msg('err', r2.j.error)); } } }, 'برگشت دادن')));
   }
   async function viewUnit(x) {
     const e = await api('GET', `/api/entries?period=${S.per}&unit=${x.unit_id}`); if (e.s !== 200) return toast(e.j.error);
