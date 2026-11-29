@@ -808,11 +808,46 @@ R('DELETE', '/api/submissions', (c) => {
   db.prepare('DELETE FROM submissions WHERE period_id=? AND unit_id=?').run(per.id, unit);
   audit(c.u.id, 'submission_del', { period: per.id, unit, status: s.status }, c.ip); send(c.res, 200, { ok: true, deleted: true });
 });
+// هشدارهای خودکار آماری: خطاهای منطقی، نقص تأییدها، برگشت خوردهها و واحدهای فاقد آمار
+function alertsFor(actor, per, unit) {
+  if (!per) per = (db.prepare("SELECT id FROM periods WHERE status='open' ORDER BY id DESC LIMIT 1").get() || {}).id;
+  if (!per) return [];
+  const ids = unit ? (inScope(actor, +unit) ? subtreeIds(+unit) : []) : scopeOf(actor);
+  if (!ids.length) return [];
+  const subs = new Map(db.prepare(`SELECT unit_id,status,note,confirmations FROM submissions WHERE period_id=? AND unit_id IN (${inList(ids)})`).all(per, ...ids).map(s => [s.unit_id, s]));
+  const fills = new Map(db.prepare(`SELECT unit_id,COUNT(*) n FROM entries WHERE period_id=? AND unit_id IN (${inList(ids)}) GROUP BY unit_id`).all(per, ...ids).map(r => [r.unit_id, r.n]));
+  const out = [];
+  for (const id of ids) {
+    const u = unitOf(id); if (!u) continue;
+    const st = subs.get(id) || { status: 'draft', confirmations: '{}', note: '' }, n = fills.get(id) || 0;
+    const w = checkRules(numVals(per, id));
+    if (w.length) out.push({ unit_id: id, unit_name: u.name, type: 'rule', severity: 'error', count: w.length, message: `${w.length} خطای منطقی نیاز به اصلاح دارد.` });
+    if (st.status === 'returned') out.push({ unit_id: id, unit_name: u.name, type: 'returned', severity: 'error', count: 1, message: st.note || 'ارسال برگشت خورده و نیاز به اصلاح دارد.' });
+    if (st.status === 'draft' && n > 0) {
+      const miss = requiredBlocks(u).filter(k => !parseConfirmations(st)[k]);
+      if (miss.length) out.push({ unit_id: id, unit_name: u.name, type: 'confirm', severity: 'warn', count: miss.length, message: `${miss.length} بخش تأیید نشده است.` });
+    }
+    if (!n && ['center', 'base', 'house'].includes(u.type)) out.push({ unit_id: id, unit_name: u.name, type: 'empty', severity: 'warn', count: 1, message: 'هیچ آماری برای این دوره ثبت نشده است.' });
+  }
+  return out.slice(0, 300);
+}
+R('GET', '/api/alerts', (c) => {
+  const per = +c.q.period || (db.prepare("SELECT id FROM periods WHERE status='open' ORDER BY id DESC LIMIT 1").get() || {}).id;
+  const unit = c.q.unit ? +c.q.unit : c.u.unit_id;
+  if (!inScope(c.u, unit)) return fail(c.res, 403, 'اجازه ندارید.');
+  const alerts = alertsFor(c.u, per, unit);
+  const counts = { total: alerts.length, error: alerts.filter(a => a.severity === 'error').length, warn: alerts.filter(a => a.severity === 'warn').length };
+  send(c.res, 200, { period: per, unit, alerts, counts });
+});
 R('GET', '/api/inbox', (c) => {
-  const o = { returned: 0, pendingApprovals: 0, pendingUsers: 0, note: null };
+  const o = { returned: 0, pendingApprovals: 0, pendingUsers: 0, alerts: 0, alertErrors: 0, scopeAlerts: 0, scopeAlertErrors: 0, note: null };
   const per = (db.prepare("SELECT id FROM periods WHERE status='open' ORDER BY id DESC LIMIT 1").get() || {}).id;
   if (per) { const s = getSub(per, c.u.unit_id); o.status = s.status; if (s.status === 'returned') { o.returned = 1; o.note = s.note; } o.period = per; }
+  const own = alertsFor(c.u, per, c.u.unit_id);
+  o.alerts = own.length; o.alertErrors = own.filter(a => a.severity === 'error').length;
   if (isManagerRole(c.u.role)) {
+    const all = alertsFor(c.u, per);
+    o.scopeAlerts = all.length; o.scopeAlertErrors = all.filter(a => a.severity === 'error').length;
     if (per) {
       const ids = scopeOf(c.u).filter(i => canDecide(c.u, i));
       if (ids.length) {

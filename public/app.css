@@ -281,6 +281,17 @@ button.b.sm { padding: .25rem .7rem; min-height: 2rem; font-size: .85rem; border
 }
 .top button.out { background: rgba(239, 68, 68, .28); border-color: rgba(255, 255, 255, .22); }
 .top button.out:hover { background: rgba(239, 68, 68, .45); }
+.top button.alarm { background: rgba(251, 191, 36, .3); }
+.top button.alarm.has { background: rgba(239, 68, 68, .5); border-color: rgba(255, 255, 255, .45); }
+.top button.alarm .n { background: #fff; color: var(--err); border-radius: 99px; padding: 0 .38rem; font-size: .72rem; }
+.alerts { max-height: 62vh; overflow: auto; display: grid; gap: .45rem; }
+.alerts .hint, .alerts .msg { margin: 0; }
+.alert-row { display: flex; align-items: center; gap: .6rem; padding: .55rem .7rem; border: 1px solid var(--bd); border-radius: .7rem; background: var(--card-2); }
+.alert-row.error { border-color: #fecaca; background: var(--err-bg); }
+.alert-row.warn { border-color: #fde68a; background: var(--warn-bg); }
+.alert-row b { min-width: 9rem; }
+.alert-row > span:nth-child(2) { flex: 1; }
+.alert-row .pillx { font-size: .75rem; background: rgba(15, 23, 42, .07); border-radius: 99px; padding: .1rem .5rem; white-space: nowrap; }
 
 .avatar {
   width: 28px;

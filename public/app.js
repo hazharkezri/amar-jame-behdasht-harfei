@@ -184,6 +184,7 @@ async function renderShell() {
     h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
     h('span', { id: 'net', class: 'net' }),
     h('div', { class: 'actions' },
+      (() => { const n = isMgrRole(S.me.role) ? (S.inbox.scopeAlerts || 0) : (S.inbox.alerts || 0); return h('button', { class: 'alarm' + (n ? ' has' : ''), 'aria-label': 'هشدارهای آماری', title: 'هشدارهای آماری', on: { click: alertsDlg } }, '⚠', n ? h('span', { class: 'n' }, fa(n)) : null); })(),
       h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
       h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
     nav, $view);
@@ -198,6 +199,18 @@ function accountDlg() {
   const o = h('input', { type: 'password', class: 'ltr', autocomplete: 'current-password' }), n = h('input', { type: 'password', class: 'ltr', autocomplete: 'new-password' }), out = h('div');
   const m = modal('حساب من', h('div', {}, h('p', {}, S.me.full_name, ' — کد ملی: ••••••', S.me.nid_last4, h('br'), S.me.unit.name),
     h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out); const r = await api('POST', '/api/password', { old_password: o.value, new_password: n.value }); out.append(r.s === 200 ? msg('ok', 'رمز تغییر کرد.') : msg('err', r.j.error)); } } }, field('رمز فعلی', o), field('رمز جدید (حداقل ۱۲ کاراکتر، حرف و عدد)', n), out, h('button', { class: 'b' }, 'تغییر رمز'))));
+}
+const ALERT_LABEL = { rule: 'خطای منطقی', returned: 'برگشت خورده', confirm: 'نقص تأیید', empty: 'فاقد آمار' };
+async function alertsDlg() {
+  const body = h('div', { class: 'alerts' }, msg('ok', 'در حال بررسی هشدارها…'));
+  const m = modal('هشدارهای آماری', body, true);
+  const r = await api('GET', `/api/alerts?period=${S.per || ''}`);
+  clear(body);
+  if (r.s !== 200) { body.append(msg('err', r.j.error || 'دریافت هشدارها ممکن نشد.')); return; }
+  const j = r.j;
+  body.append(h('p', { class: 'hint' }, `جمع هشدارها: ${fa(j.counts.total)} — خطا: ${fa(j.counts.error)} — نقص: ${fa(j.counts.warn)}`));
+  if (!j.alerts.length) { body.append(msg('ok', 'هیچ هشدار فعالی وجود ندارد.')); return; }
+  for (const a of j.alerts) body.append(h('div', { class: 'alert-row ' + a.severity }, h('b', {}, a.unit_name), h('span', {}, a.message), h('span', { class: 'pillx' }, ALERT_LABEL[a.type] || a.type)));
 }
 const periodSel = (onch) => { const s = h('select', { on: { change: () => { S.per = +s.value; onch(); } } }, S.periods.map(p => h('option', { value: p.id, selected: p.id === S.per }, p.label + (p.status === 'closed' ? ' (بسته)' : '')))); return s; };
 const unitSel = (cur, onch, filter) => { const s = h('select', { on: { change: () => onch(+s.value) } }, S.units.filter(filter || (() => true)).map(u => h('option', { value: u.id, selected: u.id === cur }, '— '.repeat(depth(u)) + u.name))); return s; };

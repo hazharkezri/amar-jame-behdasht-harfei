@@ -77,6 +77,8 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal((await put(exA, 'B1-D', '۲۰')).s, 200, 'persian digits');
   r = await exA.call('GET', `/api/history?period=${per}&ind=B1-D`); assert(r.j.length >= 1);
   assert.equal((await put(exA, 'B1-P', 99)).s, 200);                               // بازرسی‌شده (O..T) > شناسایی‌شده → هشدار
+  r = await exA.call('GET', `/api/alerts?period=${per}`); assert.equal(r.s, 200, JSON.stringify(r.j)); assert(r.j.alerts.some(a => a.type === 'rule' && a.unit_id === county('مهاباد').id), 'rule alert appears');
+  assert((await exA.call('GET', '/api/inbox')).j.alertErrors >= 1, 'inbox alarm count');
   r = await exA.call('POST', '/api/entries/batch', { items: [{ period: per, ind: 'B1-Q', value: 3 }, { period: per, ind: 'ZZ', value: 1 }] }); assert.equal(r.j.results[0], null); assert(r.j.results[1]);
   r = await exA.call('DELETE', '/api/entries', { period: per, ind: 'B1-Q', unit: county('مهاباد').id }); assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.deleted, true);
   assert.equal((await exA.call('GET', `/api/entries?period=${per}&unit=${county('مهاباد').id}`)).j.values['B1-Q'], undefined);
@@ -89,6 +91,7 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal((await exA.call('POST', '/api/submit/confirmations', { period: per, confirmations: confAll })).s, 200);
   r = await exA.call('POST', '/api/submit', { period: per }); assert.equal(r.s, 409); assert(r.j.warnings.length >= 1);
   assert.equal((await put(exA, 'B1-P', 5)).s, 200, 'fix warning before submit');
+  r = await exA.call('GET', `/api/alerts?period=${per}`); assert(!r.j.alerts.some(a => a.type === 'rule' && a.unit_id === county('مهاباد').id), 'rule alert cleared');
   r = await exA.call('POST', '/api/submit', { period: per }); assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal((await put(exA, 'B1-C', 11)).s, 400, 'locked after submit');
   r = await root.call('GET', `/api/approvals?period=${per}`); const mah = r.j.find(x => x.name === 'مهاباد'); assert.equal(mah.status, 'submitted'); assert(mah.warnings >= 0);
@@ -96,6 +99,8 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   const mgr = client(); await login(mgr, N.mgr, 'Abcdefghij12', reg.mgr.secret, 1);
   assert.equal((await mgr.call('GET', '/api/users')).s, 403, 'mgr cannot list users');
   assert.equal((await mgr.call('POST', '/api/users', { nid: '0012345670', full_name: 'x', email: 'x@umsu.ac.ir', phone: '09120000000', unit_id: county('مهاباد').id, role: 'expert_ohs', password: 'Abcdefghij12' })).s, 403, 'mgr cannot add user');
+  const exUid = users.find(u => u.nid_last4 === N.exA.slice(-4)).id;
+  assert.equal((await mgr.call('DELETE', `/api/users/${exUid}`)).s, 403, 'mgr cannot delete user');
   assert.equal((await mgr.call('GET', '/api/allow')).s, 403, 'mgr cannot list allow');
   assert.equal((await mgr.call('POST', '/api/allow', { nid: '0012345670', unit_id: county('مهاباد').id, role: 'expert_ohs' })).s, 403, 'mgr cannot add allow');
   assert.equal((await mgr.call('POST', '/api/allow/bulk', { csv: '0012345670,تست,مهاباد,کارشناس' })).s, 403, 'mgr cannot bulk allow');
@@ -145,6 +150,12 @@ async function login(cl, nid, pw, secret, d) { const r = await cl.call('POST', '
   assert.equal(r.j.report[0]['PCT-B'], Math.round(25 / 70 * 10000) / 100);
   r = await root.call('GET', `/api/rollup?period=${per}&unit=${uni.id}&approved=1`); assert.equal(r.j.sums[0]['B1-C'], 10);
   r = await root.call('GET', `/api/dashboard?period=${per}`); assert.equal(r.j.status.approved, 1); assert.equal(r.j.rows.length, 19); assert.equal(r.j.total['PCT-B'], 35.71);
+  r = await root.call('POST', '/api/units', { parent_id: mhId, name: 'مرکز خدمات جامع سلامت تست' }); assert.equal(r.s, 200, JSON.stringify(r.j)); const centerId = r.j.id;
+  r = await root.call('GET', `/api/rollup?period=${per}&unit=${centerId}`); assert.equal(r.s, 200); assert.equal(r.j.cols[0].id, centerId);
+  r = await root.call('GET', `/api/rollup?period=${per}&unit=${mhId}`); const before = r.j.sums[0]['B1-C'] || 0;
+  assert.equal((await root.call('PUT', '/api/admin/entries', { period: per, unit: centerId, ind: 'B1-C', value: 4 })).s, 200, JSON.stringify(r.j));
+  r = await root.call('GET', `/api/rollup?period=${per}&unit=${mhId}`); assert.equal(r.j.sums[0]['B1-C'], before + 4, 'center rolls up to county');
+  r = await root.call('GET', `/api/rollup?period=${per}&unit=${uni.id}`); assert.equal(r.j.sums[0]['B1-C'], 10 + 4, 'county rolls up to university');
   // ----- اکسل: خروجی و درون‌ریزی
   r = await root.call('GET', `/api/export.xlsx?period=${per}&unit=${uni.id}`); assert.equal(r.s, 200);
   const wbk = X.read(r.j); assert.deepEqual(wbk.map(s => s.name), ['ورود آمار', 'جمع زیرمجموعه‌ها', 'گزارش محاسباتی']);
