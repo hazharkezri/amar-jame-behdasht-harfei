@@ -28,7 +28,7 @@ const KPIS = ['PCT-B', 'PCT-C', 'PCT-D', 'PCT-E', 'PCT-F', 'PCT-H'];
 // تنظیمات ورود حساب مدیریت ستاد؛ مقادیر محرمانه فقط از متغیرهای محیطی خوانده میشوند.
 const ROOT_NID_CFG = L.validNid(process.env.ROOT_NID || '') || '';
 const ROOT_TOTP_ENABLED = !!String(process.env.ROOT_TOTP_SECRET || '').trim();
-const AUTH_CFG = { root_nid: ROOT_NID_CFG || '1387140175', root_totp: ROOT_TOTP_ENABLED, password: true };
+const AUTH_CFG = { root_nid: ROOT_NID_CFG || null, root_totp: ROOT_TOTP_ENABLED, password: true };
 let TABLES = Object.fromEntries(TAB.tables.map(t => [t.key, t]));
 const CAT_KINDS = ['layout', 'indicators', 'report', 'tables', 'rules'];
 function refreshCatalog() { ({ CAT, REP, TAB, IND, RULES } = RPT.getCatalog()); TABLES = Object.fromEntries(TAB.tables.map(t => [t.key, t])); }

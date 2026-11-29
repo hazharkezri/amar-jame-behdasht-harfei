@@ -4,7 +4,7 @@ const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'amar-')); process.
 const run = (f, ...a) => cp.execFileSync('node', ['--no-warnings', path.join(__dirname, '..', 'scripts', f), ...a], { env: process.env, encoding: 'utf8' });
 const L = require('../lib'), X = require('../xlsx');
 const mkNid = (base) => { let s = 0; for (let i = 0; i < 9; i++) s += (+base[i]) * (10 - i); const r = s % 11; return base + (r < 2 ? r : 11 - r); };
-const N = { root: '1387140175', mgr: mkNid('123456781'), exA: mkNid('223456782'), exB: mkNid('323456783'), exC: mkNid('423456784'), exD: mkNid('523456785'), bad: '1234567890' };
+const N = { root: '9387140172', mgr: mkNid('123456781'), exA: mkNid('223456782'), exB: mkNid('323456783'), exC: mkNid('423456784'), exD: mkNid('523456785'), bad: '1234567890' };
 for (const k of Object.keys(N)) if (k !== 'bad') assert(L.validNid(N[k]), k);
 assert(!L.validNid(N.bad));
 const out = run('create-root.js', N.root, 'مدیریت ستاد', 'root@umsu.ac.ir');

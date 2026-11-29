@@ -63,7 +63,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 **الف) ساخت حساب مدیریت ستاد** (فقط یک بار):
 
 ```
-node --no-warnings scripts/create-root.js 1387140175 "نام و نام خانوادگی" name@umsu.ac.ir
+node --no-warnings scripts/create-root.js <کد ملی شما> "نام و نام خانوادگی" name@umsu.ac.ir
 ```
 
 خروجی، **رمز موقت** و **کلید احراز هویت** را چاپ می‌کند. کلید را در برنامه‌ی Authenticator گوشی وارد کنید و رمز موقت را نگه دارید.
