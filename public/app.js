@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=25', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=26', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -203,7 +203,7 @@ async function renderShell() {
     MENU_GROUPS.map(g => h('div', { class: 'side-group' }, h('div', { class: 'side-label' }, g.label),
       g.keys.filter(k => byKey[k]).map(k => h('button', { class: 'side-link' + (S.tab === k ? ' on' : ''), 'aria-current': S.tab === k ? 'page' : null, on: { click: () => { S.tab = k; closeSide(); renderShell(); } } },
         menuIcon(k), h('span', { class: 'side-txt' }, byKey[k][1]), byKey[k][3] ? h('span', { class: 'side-badge' }, fa(byKey[k][3])) : null)))),
-    h('div', { class: 'side-foot' }, 'نسخه حرفه‌ای — نگاهی آرام به داده\u200cها'));
+    h('div', { class: 'side-foot' }, 'سامانه جامع آمار بهداشت حرفه\u200cای'));
   const initials = (S.me.full_name || ' ').trim().split(/\s+/).slice(0, 2).map(x => x[0]).join('‌');
   $view = h('main', { class: 'view-in' }, h('div', { class: 'crumb' }, h('span', {}, 'سامانه جامع'), h('span', { class: 'crumb-sep' }, '›'), h('span', { class: 'crumb-cur' }, byKey[S.tab][1])));
   $app.append(side, h('div', { class: 'side-backdrop', on: { click: closeSide } }),
@@ -873,11 +873,11 @@ function catalogManager(host, ct) {
 
 // ================= مدیریت جامع — منوی ویژه‌ی مدیریت ستاد =================
 const CTRL_SECTIONS = [
-  { key: 'users', label: 'کاربران و دسترسی', hint: 'دعوت، تأیید و ویرایش حساب\u200cها', icon: 'users' },
-  { key: 'approvals', label: 'تأیید ارسال\u200cها', hint: 'بررسی و برگشت آمار شهرستان\u200cها', icon: 'appr' },
-  { key: 'facilities', label: 'اماکن و کارگاه\u200cها', hint: 'ثبت، ویرایش و تأیید محل\u200cها', icon: 'admin' },
-  { key: 'tables', label: 'جدول\u200cهای فایل ۲', hint: 'فهرست\u200cها و ردیف\u200cهای تکمیلی', icon: 'records' },
-  { key: 'entries', label: 'داده\u200cهای ورود آمار', hint: 'اصلاح و حذف با ثبت تاریخچه', icon: 'entry' }
+  { key: 'users', label: 'کاربران و دسترسی', icon: 'users' },
+  { key: 'approvals', label: 'تأیید ارسال\u200cها', icon: 'appr' },
+  { key: 'facilities', label: 'اماکن و کارگاه\u200cها', icon: 'admin' },
+  { key: 'tables', label: 'جدول\u200cهای فایل ۲', icon: 'records' },
+  { key: 'entries', label: 'داده\u200cهای ورود آمار', icon: 'entry' }
 ];
 async function viewControl() {
   const box = h('div'); $view.append(box);
@@ -885,10 +885,7 @@ async function viewControl() {
   const menu = h('div', { class: 'ctrl-menu' }), host = h('div');
   box.append(h('div', { class: 'card ctrl-intro' },
     h('div', { class: 'ctrl-mark' }, menuIcon('control')),
-    h('div', { class: 'grow' },
-      h('h1', {}, 'مدیریت جامع'),
-      h('p', { class: 'mut' }, 'همه ابزار\u200cهای مدیریت ستاد در یک فضای آرام و خوانا؛ هر بخش با فاصله و توضیح مشخص، بدون به هم چسبیدن واژگان.'),
-      menu)),
+    h('div', { class: 'grow' }, h('h1', {}, 'مدیریت جامع'), menu)),
     host);
   const draw = () => {
     clear(menu);
@@ -896,7 +893,7 @@ async function viewControl() {
       class: 'ctrl-tile' + (S.ctrlTab === s.key ? ' on' : ''),
       'aria-pressed': S.ctrlTab === s.key ? 'true' : 'false',
       on: { click: () => { S.ctrlTab = s.key; draw(); mount(); } }
-    }, menuIcon(s.icon), h('span', { class: 'ctrl-txt' }, h('b', {}, s.label), h('small', {}, s.hint)))));
+    }, menuIcon(s.icon), h('span', { class: 'ctrl-txt' }, h('b', {}, s.label)))));
   };
   const mount = async () => {
     clear(host);

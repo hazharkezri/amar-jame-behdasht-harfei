@@ -1091,7 +1091,7 @@ html[data-theme="dark"] .req-tag { background: #3a2a0f; border-color: #6b5320; c
 /* ============================================================
    منوی مدیریت جامع — کاشیهای آرام، خوانا و صمیمی
    ============================================================ */
-.ctrl-intro { display: flex; align-items: flex-start; gap: 1rem; padding: 1.15rem 1.25rem; background: linear-gradient(145deg, #fff, var(--primary-50)); border-color: var(--bd); }
+.ctrl-intro { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.25rem; background: linear-gradient(145deg, #fff, var(--primary-50)); border-color: var(--bd); }
 .ctrl-mark {
   width: 52px;
   height: 52px;
@@ -1105,16 +1105,15 @@ html[data-theme="dark"] .req-tag { background: #3a2a0f; border-color: #6b5320; c
   box-shadow: 0 12px 24px -12px rgba(15, 118, 110, .9), inset 0 1px 0 rgba(255, 255, 255, .28);
 }
 .ctrl-mark .ico { width: 27px; height: 27px; }
-.ctrl-intro h1 { margin: 0 0 .3rem; color: var(--primary-600); }
-.ctrl-intro p { margin: 0; max-width: 70ch; line-height: 1.9; }
+.ctrl-intro h1 { margin: 0; color: var(--primary-600); }
 .ctrl-menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: .75rem; margin-top: 1rem; }
 .ctrl-tile {
   display: flex;
   align-items: center;
   gap: .85rem;
   width: 100%;
-  min-height: 76px;
-  padding: .85rem 1rem;
+  min-height: 64px;
+  padding: .75rem 1rem;
   border-radius: 15px;
   border: 1px solid var(--bd);
   background: linear-gradient(145deg, #fff, #f8fdfc);
@@ -1126,7 +1125,6 @@ html[data-theme="dark"] .req-tag { background: #3a2a0f; border-color: #6b5320; c
 .ctrl-tile .ico { width: 23px; height: 23px; flex: none; color: var(--primary-600); opacity: .95; }
 .ctrl-txt { display: block; min-width: 0; }
 .ctrl-txt b { display: block; font-size: .94rem; font-weight: 800; line-height: 1.5; }
-.ctrl-txt small { display: block; margin-top: .15rem; font-size: .74rem; font-weight: 600; line-height: 1.7; color: var(--mut); }
 .ctrl-tile:hover { transform: translateY(-2px); border-color: #8fd3ca; box-shadow: var(--sh-2); background: #fff; }
 .ctrl-tile:focus-visible { outline-offset: 3px; }
 .ctrl-tile.on {
@@ -1136,7 +1134,6 @@ html[data-theme="dark"] .req-tag { background: #3a2a0f; border-color: #6b5320; c
   box-shadow: 0 12px 26px -12px rgba(15, 118, 110, .9), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .ctrl-tile.on .ico { color: #fff; }
-.ctrl-tile.on .ctrl-txt small { color: rgba(255, 255, 255, .86); }
 html[data-theme="dark"] .ctrl-intro { background: linear-gradient(145deg, var(--card), #102e2c); border-color: var(--bd); }
 html[data-theme="dark"] .ctrl-tile { background: linear-gradient(145deg, var(--card), #12272a); border-color: var(--bd); }
 html[data-theme="dark"] .ctrl-tile:hover { background: #163033; border-color: #2a6f68; }
@@ -1145,5 +1142,5 @@ html[data-theme="dark"] .ctrl-tile:hover { background: #163033; border-color: #2
   .ctrl-mark { width: 42px; height: 42px; border-radius: 13px; }
   .ctrl-mark .ico { width: 22px; height: 22px; }
   .ctrl-menu { grid-template-columns: 1fr; gap: .6rem; }
-  .ctrl-tile { min-height: 68px; padding: .75rem .85rem; }
+  .ctrl-tile { min-height: 58px; padding: .7rem .85rem; }
 }
