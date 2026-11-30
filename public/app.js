@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=26', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=28', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -93,7 +93,12 @@ async function boot() {
 }
 async function enter() {
   const [p, u] = await Promise.all([api('GET', '/api/periods'), api('GET', '/api/units')]);
-  S.periods = p.j || []; S.units = u.j || []; if (!S.per || !S.periods.some(x => x.id === S.per)) { const o = S.periods.find(x => x.status === 'open') || S.periods[0]; S.per = o ? o.id : null; }
+  S.periods = p.j || []; S.units = u.j || [];
+  if (!S.per || !S.periods.some(x => x.id === S.per)) {
+    const open = S.periods.filter(x => x.status === 'open');
+    const preferred = open.find(x => /شش\s*ماهه|شش‌ماهه|نیمه/.test(x.label || '')) || open[0] || S.periods[0];
+    S.per = preferred ? preferred.id : null;
+  }
   await qFlush(); renderShell();
 }
 
@@ -280,7 +285,7 @@ function cascadeSel(cur, onch) {
       }
       const onPathKid = kids.find(k => onPath.has(k.id));
       const sel = h('select', { title: label, 'aria-label': label });
-      if (parent.type !== 'country') sel.append(h('option', { value: parent.id, selected: selected === parent.id }, 'خود ' + parent.name));
+      if (parent.type !== 'country') sel.append(h('option', { value: parent.id, selected: selected === parent.id }, parent.name));
       if (!onPathKid && selected !== parent.id) sel.append(h('option', { value: '', selected: true, disabled: true }, 'انتخاب...'));
       kids.forEach(k => sel.append(h('option', { value: k.id, selected: k.id === (onPathKid || {}).id }, k.name)));
       sel.addEventListener('change', () => { const v = +sel.value; if (!v) return; selected = v; rebuild(); onch(selected); });
@@ -311,15 +316,36 @@ async function viewEntry() {
   const parseConf = (c) => { try { return JSON.parse(c || '{}') || {}; } catch { return {}; } };
   const st = { unit: S.me.unit_id, blk: sessionStorageGet('blk') || BLOCKS[0].blk, V: {}, sub: {}, conf: {}, hidden: new Set(), warnEl: null };
   let locked = false;
-  const loadUnit = async (u) => { st.unit = u; const [en_, pf] = await Promise.all([api('GET', `/api/entries?period=${S.per}&unit=${u}`), api('GET', '/api/profile')]); if (en_.s !== 200) { $view.append(msg('err', en_.j.error || 'خطا')); return false; } st.V = en_.j.values; st.sub = en_.j.submission; st.conf = parseConf(st.sub.confirmations); st.hidden = new Set(pf.j.hidden || []); return true; };
+  const loadUnit = async (u, allowPeriodFallback = true) => {
+    st.unit = u;
+    const [en_, pf] = await Promise.all([api('GET', `/api/entries?period=${S.per}&unit=${u}`), api('GET', '/api/profile')]);
+    if (en_.s !== 200) { $view.append(msg('err', en_.j.error || 'خطا')); return false; }
+    st.V = en_.j.values || {}; st.sub = en_.j.submission || {}; st.conf = parseConf(st.sub.confirmations); st.hidden = new Set(pf.j.hidden || []);
+    const hasVals = Object.keys(st.V).length > 0;
+    if (!hasVals && allowPeriodFallback) {
+      const candidates = S.periods.filter(p => p.id !== S.per).sort((a, b) => {
+        const score = (p) => (/شش\s*ماهه|شش‌ماهه|نیمه/.test(p.label || '') ? 2 : 0) + (p.status === 'open' ? 1 : 0);
+        return score(b) - score(a);
+      });
+      for (const p of candidates) {
+        const alt = await api('GET', `/api/entries?period=${p.id}&unit=${u}`);
+        if (alt.s === 200 && Object.keys(alt.j.values || {}).length > 0) {
+          S.per = p.id; st.V = alt.j.values || {}; st.sub = alt.j.submission || {}; st.conf = parseConf(st.sub.confirmations);
+          toast(`دوره با داده پیدا شد: ${p.label}`);
+          break;
+        }
+      }
+    }
+    return true;
+  };
   if (!(await loadUnit(st.unit))) return;
-  const per = S.periods.find(p => p.id === S.per) || { status: 'closed', label: '' };
+  const curPer = () => S.periods.find(p => p.id === S.per) || { status: 'closed', label: '' };
   syncLock();
   // اعمال صف آفلاین روی نمایش
   for (const q of qGet()) if (q.period === S.per && (q.unit || S.me.unit_id) === st.unit) st.V[q.ind] = q.value;
   const head = h('div'), pills = h('div', { class: 'pills' }), body = h('div'), warn = h('div', { class: 'warnbox' });
   $view.append(head, pills, body, warn);
-  function syncLock() { locked = per.status !== 'open' || ['submitted', 'county_approved', 'approved'].includes(st.sub.status); }
+  function syncLock() { const per = curPer(); locked = per.status !== 'open' || ['submitted', 'county_approved', 'approved'].includes(st.sub.status); }
   function redraw() { drawHead(); drawPills(); drawBody(); drawWarn(); }
   async function refresh() { await loadUnit(st.unit); syncLock(); redraw(); }
   function jumpToBlock(blk) { st.blk = blk; sessionStorageSet('blk', blk); redraw(); }
@@ -404,10 +430,10 @@ async function viewEntry() {
   const drawHead = () => {
     clear(head); const s = st.sub.status || 'draft';
     head.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, 'ورود آمار — ', (S.units.find(u=>u.id===st.unit)||{}).name || S.me.unit.name), h('div', {}, 'وضعیت: ', h('span', { class: 'st ' + s }, S.cat.statusFa[s]))), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, (v) => { loadUnit(v).then(() => { syncLock(); redraw(); }); }) : null, h('span', {}, 'دوره: '), periodSel(() => renderShell()))),
-      correctionCard(s, per),
+      correctionCard(s, curPer()),
       (!locked ? (() => { const miss = reqBlocks().filter(k => !st.conf[k]).length; const ws = warnings(Object.fromEntries(Object.entries(st.V).map(([k, v]) => [k, Number(en(v)) || 0]))).length; if (!miss && !ws) return msg('ok', 'همه بخش‌ها تأیید شده‌اند و خطای منطقی فعالی دیده نشد.'); return msg(miss || ws ? 'warn' : 'ok', `وضعیت ارسال: ${fa(reqBlocks().length - miss)} از ${fa(reqBlocks().length)} بخش تأیید شده، ${fa(ws)} خطای منطقی.`); })() : null),
-      per.status !== 'open' ? (S.periods.length
-        ? msg('warn', (per.label ? `دوره‌ی «${per.label}» بسته است.` : 'این دوره بسته است.') + (isMgrRole(S.me.role) ? ' برای ورود آمار، از بخش «مدیریت ستاد» آن را باز کنید.' : ' برای ورود آمار باید دوره باز شود.'))
+      curPer().status !== 'open' ? (S.periods.length
+        ? msg('warn', (curPer().label ? `دوره‌ی «${curPer().label}» بسته است.` : 'این دوره بسته است.') + (isMgrRole(S.me.role) ? ' برای ورود آمار، از بخش «مدیریت ستاد» آن را باز کنید.' : ' برای ورود آمار باید دوره باز شود.'))
         : msg('warn', 'هنوز هیچ دوره‌ی آماری تعریف نشده است؛ به همین دلیل ورود آمار غیرفعال است.' + (isMgrRole(S.me.role) ? ' از بخش «مدیریت ستاد» یک دوره بسازید.' : ''))) : null,
       h('div', { class: 'row' }, h('button', { class: 'b sec sm', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}`, 'آمار.xlsx') } }, 'خروجی اکسل'), locked ? null : h('button', { class: 'b sec sm', on: { click: () => importDlg(st.unit) } }, 'درون‌ریزی از اکسل'),
         locked ? null : h('button', { class: 'b' + (allConfirmed() ? '' : ' sec'), on: { click: submitDlg }, title: allConfirmed() ? 'ارسال برای تأیید' : 'ابتدا همه بخش‌ها را تیک تأیید کنید' }, allConfirmed() ? 'ارسال برای تأیید' : `ارسال (${fa(reqBlocks().filter(k => st.conf[k]).length)}/${fa(reqBlocks().length)} بخش تأیید)`))));
