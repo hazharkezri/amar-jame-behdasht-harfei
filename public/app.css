@@ -1170,3 +1170,19 @@ html[data-theme="dark"] .ctrl-tile:hover { background: #163033; border-color: #2
 .kpi-card .bar > i { display:block; height:100%; width:var(--v,0%); background:linear-gradient(90deg,#0f8a79,#2563eb); border-radius:99px; }
 .section-note { font-size:.82rem; color:var(--mut); margin:-.25rem 0 .75rem; line-height:1.9; }
 html[data-theme="dark"] .analytics-stat, html[data-theme="dark"] .kpi-card, html[data-theme="dark"] .chart-wrap { background:linear-gradient(180deg,var(--card),#122033); border-color:var(--bd); }
+
+/* ===== Global polish ===== */
+.card { transition: box-shadow .2s var(--ease), border-color .2s var(--ease); }
+.card:hover { box-shadow: var(--sh-2); }
+.tbl th { position: sticky; top: 0; background: #f8fafc; z-index: 1; }
+.tbl tr:hover td { background: #f8fbff; }
+.b, .b.sm, .b.sec { transition: transform .12s var(--ease), box-shadow .12s var(--ease), background .12s var(--ease); }
+.b:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--sh-1); }
+.b:active:not(:disabled) { transform: translateY(0); }
+.kpi-card .name { min-height: 2.6em; }
+.analytics-stat { min-height: 74px; }
+.chart-wrap svg { max-width: 100%; height: auto; display: block; }
+.section-note { max-width: 900px; }
+@media (max-width: 720px) { .analytics-hero { grid-template-columns: repeat(2, minmax(0,1fr)); } .kpi-grid { grid-template-columns: 1fr; } }
+html[data-theme="dark"] .tbl th { background: #162235; }
+html[data-theme="dark"] .tbl tr:hover td { background: #18263b; }

@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=32', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=33', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -222,7 +222,16 @@ async function renderShell() {
         h('button', { class: 'who', 'aria-label': 'حساب من', title: 'حساب من', on: { click: accountDlg } }, h('span', { class: 'avatar' }, initials), h('span', { class: 'nm' }, S.me.full_name), h('span', { class: 'rl' }, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
         h('button', { class: 'out', 'aria-label': 'خروج', title: 'خروج از حساب', on: { click: logout } }, 'خروج'))),
     $view);
-  updNet(); ({ entry: viewEntry, records: viewRecords, dash: viewDash, report: viewReport, analytics: viewAnalytics, appr: viewAppr, users: viewUsers, control: viewControl, admin: viewAdmin })[S.tab]();
+  updNet(); refreshView();
+}
+function refreshView() {
+  if (!$view || !S.me) return;
+  const tabs = TABS(), byKey = Object.fromEntries(tabs.map(t => [t[0], t]));
+  if (!S.tab || !byKey[S.tab]) S.tab = tabs[0][0];
+  clear($view);
+  $view.append(h('div', { class: 'crumb' }, h('span', {}, 'سامانه جامع'), h('span', { class: 'crumb-sep' }, '›'), h('span', { class: 'crumb-cur' }, byKey[S.tab][1])));
+  const views = { entry: viewEntry, records: viewRecords, dash: viewDash, report: viewReport, analytics: viewAnalytics, appr: viewAppr, users: viewUsers, control: viewControl, admin: viewAdmin };
+  if (views[S.tab]) views[S.tab]();
 }
 async function logout() { await api('POST', '/api/logout', {}); S.me = null; S.csrf = null; renderLogin(); }
 function modal(title, body, wide) {
@@ -448,7 +457,7 @@ async function viewEntry() {
   const drawHead = () => {
     clear(head); const s = st.sub.status || 'draft';
     const unitName = (S.units.find(u=>u.id===st.unit)||{}).name || S.me.unit.name;
-    head.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, st.aggregate ? 'جمع زیرمجموعه‌ها — ' : 'ورود آمار — ', unitName), h('div', {}, st.aggregate ? 'نمای جمع زیرمجموعه‌ها' : h('span', {}, 'وضعیت: ', h('span', { class: 'st ' + s }, S.cat.statusFa[s])))), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, (v) => { loadUnit(v).then(() => { syncLock(); redraw(); }); }) : null, h('span', {}, 'دوره: '), periodSel(() => renderShell()))),
+    head.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, st.aggregate ? 'جمع زیرمجموعه‌ها — ' : 'ورود آمار — ', unitName), h('div', {}, st.aggregate ? 'نمای جمع زیرمجموعه‌ها' : h('span', {}, 'وضعیت: ', h('span', { class: 'st ' + s }, S.cat.statusFa[s])))), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, (v) => { loadUnit(v).then(() => { syncLock(); redraw(); }); }) : null, h('span', {}, 'دوره: '), periodSel(refreshView))),
       st.aggregate ? msg('info', 'این صفحه جمع داده‌های زیرمجموعه‌های این واحد را نمایش می‌دهد و برای جلوگیری از دوباره‌شماری قابل ویرایش مستقیم نیست. برای ویرایش، وارد واحد پایگاه/خانه مربوطه شوید.') : correctionCard(s, curPer()),
       (!locked && !st.aggregate ? (() => { const miss = reqBlocks().filter(k => !st.conf[k]).length; const ws = warnings(Object.fromEntries(Object.entries(st.V).map(([k, v]) => [k, Number(en(v)) || 0]))).length; if (!miss && !ws) return msg('ok', 'همه بخش‌ها تأیید شده‌اند و خطای منطقی فعالی دیده نشد.'); return msg(miss || ws ? 'warn' : 'ok', `وضعیت ارسال: ${fa(reqBlocks().length - miss)} از ${fa(reqBlocks().length)} بخش تأیید شده، ${fa(ws)} خطای منطقی.`); })() : null),
       curPer().status !== 'open' ? (S.periods.length
@@ -616,28 +625,52 @@ async function viewRecords() {
 
 // ================= داشبورد =================
 async function viewDash() {
-  const st = { unit: S.me.unit_id, kpi: S.cat.kpis[0], only: false }, box = h('div');
+  const st = { unit: S.me.unit_id, kpi: (S.cat.kpis[0] && S.cat.kpis[0].code) || S.cat.kpis[0], only: false }, box = h('div');
   $view.append(box);
+  const ST = S.cat.statusFa;
   async function load() {
+    clear(box); box.append(h('div', { class: 'card' }, h('p', { class: 'mut' }, 'در حال بارگذاری داشبورد...')));
     const r = await api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`); clear(box);
     if (r.s !== 200) return box.append(msg('err', r.j.error));
-    const d = r.j, kt = Object.fromEntries(d.kpis.map(k => [k.code, k.title])), ST = S.cat.statusFa;
-    const back = d.unit.parent_id && S.units.some(u => u.id === d.unit.parent_id) ? h('button', { class: 'b sec sm', on: { click: () => { st.unit = d.unit.parent_id; load(); } } }, '↑ بالاتر') : null;
-    box.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد — ', d.unit.name), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : back, periodSel(() => renderShell()))),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحد\u200cهای تأییدشده محاسبه شود'),
-      h('div', { class: 'row' }, ['approved', 'county_approved', 'submitted', 'returned', 'draft'].map(k => h('span', { class: 'st ' + k }, `${(ST[k]||k).split('—')[0]}: ${fa(d.status[k]||0)}`)))));
-    const kp = h('div', { class: 'kpis' }, d.kpis.map(k => { const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null, df = (pv !== null && v !== null && pv !== undefined) ? v - pv : null;
-      const el = h('div', { class: 'kpi' + (k.code === st.kpi ? ' on' : ''), tabindex: 0, role: 'button', on: { click: () => { st.kpi = k.code; load(); }, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } }, h('b', {}, v === null || v === undefined ? '—' : fa(v) + '٪'), h('span', {}, k.title), df !== null ? h('i', { class: df >= 0 ? 'up' : 'dn' }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(Math.round(df * 100) / 100)) + ' نسبت به ' + d.prev.label) : null);
-      el.style.setProperty('--v', (v === null || v === undefined ? 0 : Math.max(0, Math.min(100, Number(v) || 0))) + '%'); return el; }));
-    box.append(h('div', { class: 'card' }, kp));
+    const d = r.j, kpis = d.kpis || [], kt = Object.fromEntries(kpis.map(k => [k.code, k.title]));
+    if (!kpis.some(k => k.code === st.kpi)) st.kpi = kpis[0] ? kpis[0].code : st.kpi;
     const rows = d.rows.map(x => ({ ...x, v: x.kpi[st.kpi] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
-    const W = 420, BH = 26, H = rows.length * BH + 10, svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[st.kpi] });
-    const mx = Math.max(100, ...rows.map(r => r.v || 0));
-    rows.forEach((r, i) => { const y = 5 + i * BH, w = r.v ? (r.v / mx) * 220 : 0, col = r.status === 'approved' ? '#0f8a79' : r.status === 'county_approved' ? '#0ea5e9' : r.status === 'submitted' ? '#3b82f6' : '#9ca3af';
-      svgEl.append(svg('text', { x: W - 4, y: y + 17, 'text-anchor': 'end', 'font-size': 12, fill: '#17302c' }, r.name), svg('rect', { x: W - 100 - w, y: y + 3, width: Math.max(w, 1), height: 18, rx: 3, fill: col }), svg('text', { x: W - 104 - w, y: y + 17, 'text-anchor': 'end', 'font-size': 12, fill: '#5d7570' }, r.v === null || r.v === undefined ? '—' : fa(r.v) + '٪')); });
-    box.append(h('div', { class: 'card' }, h('h2', {}, kt[st.kpi]), h('p', { class: 'mut' }, 'رنگ: سبز = تأیید نهایی، فیروزه‌ای = تأیید شهرستان، آبی = منتظر تأیید، خاکستری = پیش‌نویس/برگشتی'), svgEl,
-      h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, 'شاخص‌های پرشده'), d.kpis.map(k => h('th', {}, k.title))),
-        d.rows.map(x => h('tr', {}, h('td', { class: 'l' }, S.units.some(u => u.parent_id === x.id) ? h('a', { href: '#', on: { click: (e) => { e.preventDefault(); st.unit = x.id; load(); } } }, x.name) : x.name), h('td', {}, h('span', { class: 'st ' + x.status }, ST[x.status].split('—')[0])), h('td', {}, fa(x.filled)), d.kpis.map(k => h('td', {}, x.kpi[k.code] === null ? '—' : fa(x.kpi[k.code])))))))));
+    const good = rows.filter(x => x.v != null && x.v >= 80).length, mid = rows.filter(x => x.v != null && x.v >= 50 && x.v < 80).length, weak = rows.filter(x => x.v != null && x.v < 50).length;
+    const back = d.unit.parent_id && S.units.some(u => u.id === d.unit.parent_id) ? h('button', { class: 'b sec sm', on: { click: () => { st.unit = d.unit.parent_id; load(); } } }, '↑ بالاتر') : null;
+    box.append(h('div', { class: 'card' },
+      h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد عملکرد — ', d.unit.name), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : back, periodSel(refreshView))),
+      h('p', { class: 'section-note' }, 'نمای کلی وضعیت شاخص‌ها و عملکرد واحدهای زیرمجموعه در دوره انتخابی.'),
+      h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده محاسبه شود')),
+      h('div', { class: 'analytics-hero' },
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(rows.length)), h('span', {}, 'واحد زیرمجموعه')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(good)), h('span', {}, 'قوی (۸۰٪ به بالا)')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(mid)), h('span', {}, 'متوسط (۵۰ تا ۷۹٪)')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(weak)), h('span', {}, 'نیازمند مداخله (زیر ۵۰٪)'))),
+      h('div', { class: 'row', style: 'margin-top:.75rem' }, ['approved', 'county_approved', 'submitted', 'returned', 'draft'].map(k => h('span', { class: 'st ' + k }, `${(ST[k] || k).split('—')[0]}: ${fa(d.status[k] || 0)}`)))));
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص‌های کل واحد'), h('p', { class: 'section-note' }, 'روی هر شاخص کلیک کنید تا نمودار و جدول زیر بر اساس آن به‌روزرسانی شود.'),
+      h('div', { class: 'kpi-grid' }, kpis.map(k => {
+        const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null, df = (pv != null && v != null) ? Math.round((v - pv) * 100) / 100 : null;
+        const tone = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
+        return h('div', { class: 'kpi-card' + (k.code === st.kpi ? ' on' : ''), tabindex: 0, role: 'button', on: { click: () => { st.kpi = k.code; load(); }, keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } },
+          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null ? 'بدون داده' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
+          h('div', { class: 'name' }, k.title),
+          df !== null ? h('div', { class: 'delta ' + (df >= 0 ? 'up' : 'dn') }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' درصد نسبت به دوره قبل') : h('div', { class: 'delta' }, 'مقایسه دوره قبل موجود نیست'),
+          h('div', { class: 'bar' }, h('i', { style: `--v:${v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))}%` })));
+      }))));
+    if (rows.length) {
+      const W = 560, BH = 28, H = Math.max(70, rows.length * BH + 14);
+      const svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[st.kpi] });
+      const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
+      rows.forEach((r, i) => { const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280; const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
+        svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
+        svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
+        svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪')); });
+      box.append(h('div', { class: 'card' }, h('h2', {}, 'نمودار مقایسه‌ای — ' + (kt[st.kpi] || '')),
+        h('div', { class: 'legend' }, h('span', {}, h('i', { style: 'background:#0f8a79' }), 'قوی (۸۰٪ به بالا)'), h('span', {}, h('i', { style: 'background:#d97706' }), 'متوسط (۵۰ تا ۷۹٪)'), h('span', {}, h('i', { style: 'background:#dc2626' }), 'نیازمند مداخله (زیر ۵۰٪)'), h('span', {}, h('i', { style: 'background:#9ca3af' }), 'بدون داده')),
+        h('div', { class: 'chart-wrap' }, svgEl)));
+    }
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'جزئیات واحدهای زیرمجموعه'), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, 'شاخص‌های پرشده'), kpis.map(k => h('th', {}, k.title))),
+      d.rows.map(x => h('tr', {}, h('td', { class: 'l' }, S.units.some(u => u.parent_id === x.id) ? h('a', { href: '#', on: { click: e => { e.preventDefault(); st.unit = x.id; load(); } } }, x.name) : x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, fa(x.filled)), kpis.map(k => { const v = x.kpi[k.code]; const cls = v == null ? '' : v >= 80 ? ' style="color:#166534;font-weight:700"' : v < 50 ? ' style="color:#b91c1c;font-weight:700"' : ' style="color:#92400e;font-weight:700"'; const td = h('td', {}, v == null ? '—' : fa(v)); if (v != null) { td.style.color = v >= 80 ? '#166534' : v < 50 ? '#b91c1c' : '#92400e'; td.style.fontWeight = '700'; } return td; })))))));
   }
   load();
 }
@@ -647,11 +680,18 @@ async function viewReport() {
   const st = { unit: S.me.unit_id, mode: 'ind', only: false, hide: true, q: '' }, box = h('div');
   $view.append(box);
   async function load() {
+    clear(box); box.append(h('div', { class: 'card' }, h('p', { class: 'mut' }, 'در حال بارگذاری گزارش...')));
     const r = await api('GET', `/api/rollup?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`); clear(box);
     if (r.s !== 200) return box.append(msg('err', r.j.error));
     const d = r.j, ST = S.cat.statusFa, ctl = h('div', { class: 'card' });
     const q = h('input', { placeholder: 'جست‌وجو در عنوان…', value: st.q, on: { input: () => { st.q = q.value; drawT(); } } });
-    ctl.append(h('h1', {}, 'گزارش و جمع زیرمجموعه‌ها'), h('div', { class: 'grid2' }, field('واحد', cascadeSel(st.unit, (v) => { st.unit = v; load(); })), field('دوره', periodSel(load)), field('نمایش', h('select', { on: { change: (e) => { st.mode = e.target.value; drawT(); } } }, h('option', { value: 'ind', selected: st.mode === 'ind' }, 'جمع شاخص‌ها'), h('option', { value: 'rep', selected: st.mode === 'rep' }, 'گزارش محاسباتی و درصدی'))), field('جست‌وجو', q)),
+    const filledCols = (d.cols || []).filter(c => c.status && c.status !== 'draft').length;
+    ctl.append(h('h1', {}, 'گزارش و جمع زیرمجموعه‌ها'), h('p', { class: 'section-note' }, 'گزارش تجمیعی برای مقایسه، کنترل و خروجی رسمی. واحد و دوره را انتخاب کنید؛ جمع زیرمجموعه‌ها به‌صورت خودکار محاسبه می‌شود.'),
+      h('div', { class: 'analytics-hero' },
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa((d.cols || []).length)), h('span', {}, 'ستون/واحد در گزارش')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(filledCols)), h('span', {}, 'واحد با وضعیت ارسال/تأیید')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, st.mode === 'ind' ? 'شاخصی' : 'محاسباتی'), h('span', {}, 'نوع نمایش فعال'))),
+      h('div', { class: 'grid2' }, field('واحد', cascadeSel(st.unit, (v) => { st.unit = v; load(); })), field('دوره', periodSel(load)), field('نمایش', h('select', { on: { change: (e) => { st.mode = e.target.value; drawT(); } } }, h('option', { value: 'ind', selected: st.mode === 'ind' }, 'جمع شاخص‌ها'), h('option', { value: 'rep', selected: st.mode === 'rep' }, 'گزارش محاسباتی و درصدی'))), field('جست‌وجو', q)),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحد\u200cهای تأییدشده'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.hide, on: { change: (e) => { st.hide = e.target.checked; drawT(); } } }), 'پنهان کردن ردیف‌های خالی'),
       h('div', { class: 'row' }, h('button', { class: 'b', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}`, 'گزارش.xlsx') } }, 'خروجی اکسل (همه‌ی شیت‌ها)'), h('button', { class: 'b sec', on: { click: () => importDlg(st.unit) } }, 'درون‌ریزی از اکسل')));
     const tb = h('div', { class: 'card' }); box.append(ctl, tb);
@@ -675,7 +715,14 @@ async function viewAppr() {
   const r = await api('GET', `/api/approvals?period=${S.per}`), box = h('div', { class: 'card' }); $view.append(box);
   if (r.s !== 200) return box.append(msg('err', r.j.error));
   const ST = S.cat.statusFa, per = S.periods.find(p => p.id === S.per);
-  box.append(h('div', { class: 'row sp' }, h('h1', {}, 'تأیید ارسال‌ها'), periodSel(() => renderShell())), h('div', {}, r.j.length ? null : h('p', { class: 'mut' }, 'واحدی برای تأیید در محدوده‌ی شما نیست.')),
+  const counts = { draft: 0, submitted: 0, county_approved: 0, approved: 0, returned: 0 }; r.j.forEach(x => { counts[x.status] = (counts[x.status] || 0) + 1; });
+  box.append(h('div', { class: 'row sp' }, h('div', {}, h('h1', {}, 'تأیید ارسال‌ها'), h('p', { class: 'section-note' }, 'بررسی، تأیید مرحله‌ای، برگشت برای اصلاح و کنترل وضعیت ارسال واحدها.')), periodSel(refreshView)),
+    h('div', { class: 'analytics-hero' },
+      h('div', { class: 'analytics-stat' }, h('b', {}, fa(r.j.length)), h('span', {}, 'کل واحدها')),
+      h('div', { class: 'analytics-stat' }, h('b', {}, fa(counts.submitted || 0)), h('span', {}, 'منتظر تأیید')),
+      h('div', { class: 'analytics-stat' }, h('b', {}, fa(counts.returned || 0)), h('span', {}, 'برگشتی')),
+      h('div', { class: 'analytics-stat' }, h('b', {}, fa((counts.approved || 0) + (counts.county_approved || 0))), h('span', {}, 'تأییدشده'))),
+    h('div', {}, r.j.length ? null : h('p', { class: 'mut' }, 'واحدی برای تأیید در محدوده‌ی شما نیست.')),
     h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['واحد', 'وضعیت', 'خانه‌های پرشده', 'هشدار', 'زمان ارسال', ''].map(x => h('th', {}, x))),
       r.j.map(x => h('tr', {}, h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, ST[x.status].split('—')[0]), x.edit_requested ? h('span', { class: 'req-tag', title: x.edit_note || x.edit_requested_by_name || '' }, 'درخواست اصلاح') : null), h('td', {}, fa(x.filled)), h('td', {}, x.warnings ? fa(x.warnings) : '—'), h('td', {}, when(x.submitted_at)),
         h('td', {}, h('div', { class: 'row' }, x.filled ? h('button', { class: 'b sm sec', on: { click: () => viewUnit(x) } }, 'مشاهده') : null, x.canDecide && per.status === 'open' ? h('button', { class: 'b sm', on: { click: () => decide(x, 'approve') } }, 'تأیید مرحله') : null, ['submitted', 'county_approved', 'approved'].includes(x.status) && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', on: { click: () => decide(x, 'return') } }, x.edit_requested ? 'برگشت و اصلاح' : 'برگشت') : null, x.status !== 'draft' && per.status === 'open' && isMgrRole(S.me.role) ? h('button', { class: 'b sm red', title: 'حذف وضعیت ارسال و بازگشت به پیشنویس', on: { click: async () => { if (!confirm(`ارسال واحد «${x.name}» حذف شود و دوباره پیشنویس گردد؟`)) return; const r2 = await api('DELETE', '/api/submissions', { period: S.per, unit: x.unit_id }); if (r2.s === 200) renderShell(); else toast(r2.j.error); } } }, 'حذف ارسال') : null)))))));
@@ -806,6 +853,7 @@ async function viewAnalytics() {
   const ST = S.cat.statusFa;
   const kpiCode = () => typeof st.kpi === 'string' ? st.kpi : (st.kpi && st.kpi.code) || '';
   async function load() {
+    clear(box); box.append(h('div', { class: 'card' }, h('p', { class: 'mut' }, 'در حال بارگذاری اطلاعات تحلیلی...')));
     const [r, insp] = await Promise.all([
       api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`),
       api('GET', `/api/inspector-stats?period=${S.per}`)
@@ -823,7 +871,7 @@ async function viewAnalytics() {
 
     box.append(h('div', { class: 'card' },
       h('div', { class: 'row sp' }, h('h1', {}, 'تحلیل، شاخص‌ها و اولویت مداخله — ', unitName),
-        h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : null, periodSel(() => renderShell()))),
+        h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : null, periodSel(refreshView))),
       h('p', { class: 'section-note' }, 'نمای تحلیلی برای مقایسه عملکرد واحدها، شناسایی شکاف تا هدف و تعیین اولویت مداخله بر اساس داده‌های همین دوره.'),
       h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده در محاسبه لحاظ شوند')),
       h('div', { class: 'analytics-hero' },
@@ -834,7 +882,7 @@ async function viewAnalytics() {
 
     box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص‌های کل واحد'),
       h('p', { class: 'section-note' }, 'برای مشاهده جزئیات مقایسه‌ای، روی هر شاخص کلیک کنید.'),
-      h('div', { class: 'kpi-grid' }, d.kpis.map(k => {
+      h('div', { class: 'kpi-grid' }, kpis.map(k => {
         const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null;
         const df = (pv !== null && v !== null && pv !== undefined) ? Math.round((v - pv) * 100) / 100 : null;
         const tone = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
@@ -873,10 +921,10 @@ async function viewAnalytics() {
       });
       box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحدها'), h('p', { class: 'section-note' }, 'رتبه‌بندی بر اساس شاخص انتخاب‌شده انجام شده است؛ برای مقایسه شاخص دیگر روی کارت همان شاخص کلیک کنید.'), h('div', { class: 'scroll' }, rankTbl)));
 
-      const cmpHead = h('tr', {}, h('th', {}, 'واحد'), d.kpis.map(k => h('th', {}, k.title)));
+      const cmpHead = h('tr', {}, h('th', {}, 'واحد'), kpis.map(k => h('th', {}, k.title)));
       const cmpTbl = h('table', { class: 'tbl matrix' }, cmpHead);
       d.rows.forEach(x => {
-        cmpTbl.append(h('tr', {}, h('td', { class: 'l' }, x.name), d.kpis.map(k => {
+        cmpTbl.append(h('tr', {}, h('td', { class: 'l' }, x.name), kpis.map(k => {
           const v = x.kpi[k.code];
           const cls = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
           return h('td', {}, v == null ? '—' : h('span', { class: 'priority-badge ' + cls }, fa(v) + '٪'));
@@ -889,26 +937,35 @@ async function viewAnalytics() {
 
     const priorities = [];
     for (const k of kpis) {
-      const val = d.total[k.code];
-      if (val === null || val === undefined) priorities.push({ code: k.code, title: k.title, val: null, gap: 100, level: 'بدون داده', action: 'ابتدا داده شاخص تکمیل و اعتبارسنجی شود.' });
-      else if (val < 80) {
+      let val = d.total[k.code];
+      let approx = false;
+      if (val === null || val === undefined) {
+        const vs = d.rows.map(r => r.kpi[k.code]).filter(v => v !== null && v !== undefined && !Number.isNaN(Number(v)));
+        if (vs.length) { val = Math.round(vs.reduce((a, b) => a + Number(b), 0) / vs.length * 100) / 100; approx = true; }
+      }
+      if (val === null || val === undefined) {
+        priorities.push({ code: k.code, title: k.title, val: null, gap: 100, level: 'بدون داده', action: 'داده این شاخص تکمیل نشده است؛ ابتدا ورود داده و اعتبارسنجی انجام شود.' });
+      } else if (val < 80) {
         const gap = Math.round((80 - val) * 100) / 100;
         const level = val < 50 ? 'فوری' : 'مهم';
         const action = val < 50
-          ? 'بازرسی هدفمند، آموزش بازرس/کارشناس، پایش هفتگی و ثبت مستند اقدامات اصلاحی.'
-          : 'پایش ماهانه، رفع موانع اجرایی و بازبینی واحدهای با عملکرد پایین.';
-        priorities.push({ code: k.code, title: k.title, val, gap, level, action });
+          ? 'بازرسی هدفمند، آموزش بازرس/کارشناس، پایش هفتگی و ثبت اقدامات اصلاحی.'
+          : 'پایش ماهانه، رفع موانع اجرایی و بازبینی واحدهای کم‌عملکرد.';
+        priorities.push({ code: k.code, title: k.title, val, gap, level, approx, action });
+      } else {
+        priorities.push({ code: k.code, title: k.title, val, gap: 0, level: 'مطلوب', approx, action: 'عملکرد در وضعیت مطلوب است؛ تداوم پایش و ثبت مستند کافی است.' });
       }
     }
-    priorities.sort((a, b) => b.gap - a.gap);
-    const pTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'اولویت'), h('th', {}, 'شاخص'), h('th', {}, 'مقدار فعلی'), h('th', {}, 'فاصله تا هدف ۸۰٪'), h('th', {}, 'سطح'), h('th', {}, 'مداخله پیشنهادی')));
+    priorities.sort((a, b) => (b.gap - a.gap) || ((a.val ?? -1) - (b.val ?? -1)));
+    const pTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'اولویت'), h('th', {}, 'شاخص'), h('th', {}, 'وضعیت'), h('th', {}, 'مقدار فعلی'), h('th', {}, 'فاصله تا هدف ۸۰٪'), h('th', {}, 'مداخله پیشنهادی')));
     priorities.forEach((p, i) => {
-      const cls = p.val == null ? 'na' : p.val < 50 ? 'high' : 'mid';
-      pTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, p.title), h('td', {}, p.val == null ? '—' : fa(p.val) + '٪'), h('td', {}, p.val == null ? '—' : fa(p.gap) + '٪'), h('td', {}, h('span', { class: 'priority-badge ' + cls }, p.level)), h('td', { class: 'l' }, p.action)));
+      const cls = p.val == null ? 'na' : p.val >= 80 ? 'ok' : p.val < 50 ? 'high' : 'mid';
+      const valTxt = p.val == null ? '—' : fa(p.val) + '٪' + (p.approx ? ' (میانگین زیرمجموعه)' : '');
+      pTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, p.title), h('td', {}, h('span', { class: 'priority-badge ' + cls }, p.level)), h('td', {}, valTxt), h('td', {}, p.val == null ? '—' : fa(p.gap) + '٪'), h('td', { class: 'l' }, p.action)));
     });
     box.append(h('div', { class: 'card' }, h('h2', {}, 'اولویت مداخله و تحلیل اجرایی'),
-      h('p', { class: 'section-note' }, 'اولویتها بر اساس فاصله تا هدف ۸۰ درصد مرتب شدهاند؛ ابتدا شاخصهای فوری را پیگیری کنید.'),
-      priorities.length ? h('div', { class: 'scroll' }, pTbl) : msg('ok', 'همه شاخص‌های دارای داده در وضعیت مطلوب (۸۰٪ و بالاتر) هستند.')));
+      h('p', { class: 'section-note' }, 'اولویتها بر اساس فاصله تا هدف ۸۰ درصد مرتب شده‌اند. مقدار «میانگین زیرمجموعه» زمانی نمایش داده می‌شود که جمع کل مستقیم قابل محاسبه نباشد.'),
+      h('div', { class: 'scroll' }, pTbl)));
 
     const weakUnits = rows.filter(x => x.v !== null && x.v < 50);
     const strongUnits = rows.filter(x => x.v !== null && x.v >= 80);
