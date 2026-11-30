@@ -664,7 +664,7 @@ R('GET', '/api/entries', (c) => {
 });
 R('PUT', '/api/entries', (c) => {
   const unit = +c.b.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
-  const e = applyEntry(c.u, c.b.period, String(c.b.ind || ''), c.b.value, unit); if (e) return fail(c.res, 400, e); send(c.res, 200, { ok: true });
+  const e = applyEntry(c.u, c.b.period, String(c.b.ind || ''), c.b.value, unit, isRootMgr(c.u)); if (e) return fail(c.res, 400, e); send(c.res, 200, { ok: true });
 });
 R('DELETE', '/api/entries', (c) => {
   const unit = +c.b.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
@@ -672,12 +672,12 @@ R('DELETE', '/api/entries', (c) => {
   if (!IND[ind]) return fail(c.res, 400, 'شاخص نامعتبر.');
   const old = db.prepare('SELECT value FROM entries WHERE period_id=? AND unit_id=? AND ind_id=?').get(+c.b.period, unit, ind);
   if (!old) return send(c.res, 200, { ok: true, deleted: false });
-  const e = applyEntry(c.u, c.b.period, ind, '', unit); if (e) return fail(c.res, 400, e);
+  const e = applyEntry(c.u, c.b.period, ind, '', unit, isRootMgr(c.u)); if (e) return fail(c.res, 400, e);
   audit(c.u.id, 'entry_del', { period: +c.b.period, unit, ind }, c.ip); send(c.res, 200, { ok: true, deleted: true });
 });
 R('POST', '/api/entries/batch', (c) => {          // برای ارسال صف آفلاین
   const items = Array.isArray(c.b.items) ? c.b.items.slice(0, 500) : [], res = [];
-  for (const it of items) { const unit = +it.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) { res.push('اجازه ندارید.'); continue; } res.push(applyEntry(c.u, it.period, String(it.ind || ''), it.value, unit)); }
+  for (const it of items) { const unit = +it.unit || c.u.unit_id; if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) { res.push('اجازه ندارید.'); continue; } res.push(applyEntry(c.u, it.period, String(it.ind || ''), it.value, unit, isRootMgr(c.u))); }
   send(c.res, 200, { results: res.map(e => e || null) });
 });
 // --- ویرایش ویژه‌ی دادههای ورود آمار توسط مدیریت ستاد (حتی دادههای قفلشده)
@@ -738,7 +738,7 @@ R('POST', '/api/submit/confirmations', (c) => {
   const per = db.prepare('SELECT * FROM periods WHERE id=?').get(+c.b.period), unit = +c.b.unit || c.u.unit_id;
   if (!per || per.status !== 'open') return fail(c.res, 400, 'این دوره بسته است.');
   if (!inScope(c.u, unit) || (!isManagerRole(c.u.role) && unit !== c.u.unit_id)) return fail(c.res, 403, 'اجازه ندارید.');
-  if (!editable(per.id, unit)) return fail(c.res, 400, 'بعد از ارسال قابل تغییر نیست.');
+  if (!isRootMgr(c.u) && !editable(per.id, unit)) return fail(c.res, 400, 'بعد از ارسال قابل تغییر نیست.');
   const conf = (c.b.confirmations && typeof c.b.confirmations === 'object') ? c.b.confirmations : {};
   const clean = {};
   for (const k of requiredBlocks(unitOf(unit))) clean[k] = !!conf[k];
@@ -973,10 +973,10 @@ R('POST', '/api/import/entries', (c) => {
   for (const [uid, items] of byUnit) {
     const u = units.find(x => x.id === uid);
     if (!isManagerRole(c.u.role) && uid !== c.u.unit_id) { report.errors.push(`${u.name}: شما فقط برای واحد خودتان می‌توانید درون‌ریزی کنید`); continue; }
-    if (!editable(per.id, uid)) { report.errors.push(`${u.name}: قفل است (ارسال/تأیید شده)`); continue; }
+    if (!isRootMgr(c.u) && !editable(per.id, uid)) { report.errors.push(`${u.name}: قفل است (ارسال/تأیید شده)`); continue; }
     report.units[u.name] = items.length;
     if (c.b.dry) continue;
-    tx(() => { for (const t of items) { const e = applyEntry(c.u, per.id, t.ind, t.v, uid); if (e) { report.skipped++; if (report.errors.length < 20) report.errors.push(`${t.ind}: ${e}`); } else report.applied++; } });
+    tx(() => { for (const t of items) { const e = applyEntry(c.u, per.id, t.ind, t.v, uid, isRootMgr(c.u)); if (e) { report.skipped++; if (report.errors.length < 20) report.errors.push(`${t.ind}: ${e}`); } else report.applied++; } });
   }
   if (!c.b.dry) audit(c.u.id, 'import_entries', { applied: report.applied, skipped: report.skipped }, c.ip);
   send(c.res, 200, { dry: !!c.b.dry, ...report });

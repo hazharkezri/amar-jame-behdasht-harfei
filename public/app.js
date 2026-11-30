@@ -379,7 +379,7 @@ async function viewEntry() {
   for (const q of qGet()) if (q.period === S.per && (q.unit || S.me.unit_id) === st.unit) st.V[q.ind] = q.value;
   const head = h('div'), pills = h('div', { class: 'pills' }), body = h('div'), warn = h('div', { class: 'warnbox' });
   $view.append(head, pills, body, warn);
-  function syncLock() { const per = curPer(); locked = !!st.aggregate || per.status !== 'open' || ['submitted', 'county_approved', 'approved'].includes(st.sub.status); }
+  function syncLock() { const per = curPer(); const rootMgr = isMgrRole(S.me.role) && !S.me.unit.parent_id; locked = !!st.aggregate || per.status !== 'open' || (!rootMgr && ['submitted', 'county_approved', 'approved'].includes(st.sub.status)); }
   function redraw() { drawHead(); drawPills(); drawBody(); drawWarn(); }
   async function refresh() { await loadUnit(st.unit); syncLock(); redraw(); }
   function jumpToBlock(blk) { st.blk = blk; sessionStorageSet('blk', blk); redraw(); }
@@ -420,9 +420,22 @@ async function viewEntry() {
     if (r.s !== 200) return toast(r.j.error || 'لغو درخواست ممکن نشد.');
     toast('درخواست اصلاح لغو شد.'); await refresh();
   }
+  function mgrReturnDlg(prefill = '') {
+    const note = h('textarea', { rows: 3, placeholder: 'علت برگشت (الزامی)' }, prefill), out = h('div');
+    const m = modal('برگشت برای اصلاح — ' + ((S.units.find(u => u.id === st.unit) || {}).name || ''), h('div', {},
+      msg('info', 'با ثبت برگشت، وضعیت ارسال به «برگشت‌خورده برای اصلاح» تغییر می‌کند و همه شاخص‌ها و بخش‌ها برای ویرایش فعال می‌شوند. پس از اصلاح، واحد باید دوباره ارسال شود.'),
+      field('علت برگشت', note), out,
+      h('button', { class: 'b red', on: { click: async () => {
+        clear(out);
+        const r = await api('POST', '/api/approvals/decide', { period: S.per, unit: st.unit, action: 'return', note: note.value });
+        if (r.s === 200) { m.remove(); toast('ارسال برگشت داده شد؛ اکنون ویرایش فعال است ✓'); await refresh(); }
+        else out.append(msg('err', r.j.error || 'برگشت انجام نشد'));
+      } } }, 'برگشت دادن')));
+  }
   function correctionCard(s, per) {
     if (s === 'draft') return null;
     const pending = !!st.sub.edit_requested, canAct = per.status === 'open';
+    const mgr = isMgrRole(S.me.role);
     const reason = (pending ? st.sub.edit_note : s === 'returned' ? st.sub.note : '') || '';
     let title, desc, tone, actions = [];
     if (s === 'returned') {
@@ -437,14 +450,16 @@ async function viewEntry() {
         ? 'درخواست شما نزد مسئول بالادستی ثبت شده است. تا زمان برگشت، داده\u200cها قفل میمانند؛ پس از برگشت میتوانید هر بخش را جداگانه ویرایش کنید.'
         : 'اگر عدد\u200cها یا ردیف\u200cهای جدول را اشتباه وارد کردهاید، ارسال را پس بگیرید تا ویرایش هر بخش آزاد شود. هیچ سابقه\u200cای پاک نمیشود.';
       if (!pending && canAct) actions.push(h('button', { class: 'b', on: { click: doWithdraw } }, 'بازگشت به ویرایش'));
+      if (mgr && canAct) actions.push(h('button', { class: 'b sec', on: { click: () => mgrReturnDlg(pending ? (st.sub.edit_note || '') : '') } }, 'برگشت برای اصلاح'));
       if (pending && canAct) actions.push(h('button', { class: 'b sec', on: { click: doCancelRequest } }, 'لغو درخواست'));
     } else {
       tone = 'approved';
-      title = pending ? 'درخواست اصلاح در انتظار مسئول است' : 'آمار تأییدشده است؛ درخواست اصلاح بدهید';
+      title = pending ? 'درخواست اصلاح در انتظار مسئول است' : (mgr ? 'آمار تأییدشده است؛ برای اصلاح برگشت دهید' : 'آمار تأییدشده است؛ درخواست اصلاح بدهید');
       desc = pending
-        ? 'مسئول بالادستی درخواست شما را دید. تا زمان برگشت، داده\u200cها به منظور حفظ سابقه تأیید قفل میمانند.'
-        : 'برای حفظ سابقه تأییدها، ویرایش مستقیم قفل است. علت اشتباه را ثبت کنید تا مسئول، ارسال را برگشت دهد و سپس هر بخش جداگانه قابل اصلاح شود.';
-      if (!pending && canAct) actions.push(h('button', { class: 'b', on: { click: editRequestDlg } }, 'درخواست برگشت و اصلاح'));
+        ? (mgr ? 'درخواست اصلاح ثبت شده است. می‌توانید ارسال را برای اصلاح برگشت دهید تا هر بخش جداگانه قابل ویرایش شود.' : 'مسئول بالادستی درخواست شما را دید. تا زمان برگشت، داده\u200cها به منظور حفظ سابقه تأیید قفل میمانند.')
+        : (mgr ? 'برای اصلاح، ارسال را برگشت دهید؛ پس از برگشت، همه بخش‌ها و شاخص‌ها برای این واحد قابل ویرایش می‌شوند و پس از اصلاح دوباره ارسال می‌شود.' : 'برای حفظ سابقه تأییدها، ویرایش مستقیم قفل است. علت اشتباه را ثبت کنید تا مسئول، ارسال را برگشت دهد و سپس هر بخش جداگانه قابل اصلاح شود.');
+      if (mgr && canAct) actions.push(h('button', { class: 'b', on: { click: () => mgrReturnDlg(pending ? (st.sub.edit_note || '') : '') } }, 'برگشت برای اصلاح'));
+      if (!mgr && !pending && canAct) actions.push(h('button', { class: 'b', on: { click: editRequestDlg } }, 'درخواست برگشت و اصلاح'));
       if (pending && canAct) actions.push(h('button', { class: 'b sec', on: { click: doCancelRequest } }, 'لغو درخواست'));
     }
     const jumps = reqBlocks().map(k => {
