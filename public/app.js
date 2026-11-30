@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=31', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=32', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -803,13 +803,19 @@ async function viewUsers() {
 async function viewAnalytics() {
   const st = { unit: S.me.unit_id, kpi: S.cat.kpis[0].code || S.cat.kpis[0], only: false }, box = h('div');
   $view.append(box);
-  const ST = S.cat.statusFa, kt = Object.fromEntries(S.cat.kpis.map(k => [k.code, k.title]));
-  const kpiCode = () => typeof st.kpi === 'string' ? st.kpi : st.kpi.code;
+  const ST = S.cat.statusFa;
+  const kpiCode = () => typeof st.kpi === 'string' ? st.kpi : (st.kpi && st.kpi.code) || '';
   async function load() {
-    const r = await api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`);
+    const [r, insp] = await Promise.all([
+      api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`),
+      api('GET', `/api/inspector-stats?period=${S.per}`)
+    ]);
     clear(box);
     if (r.s !== 200) return box.append(msg('err', r.j.error));
     const d = r.j, unitName = (S.units.find(u => u.id === st.unit) || {}).name || d.unit.name;
+    const kpis = (d.kpis && d.kpis.length ? d.kpis : S.cat.kpis.map(k => typeof k === 'string' ? { code: k, title: ((S.cat.report || []).find(r => r.code === k) || {}).title || k } : k));
+    if (!kpis.some(k => k.code === kpiCode())) st.kpi = kpis[0] ? kpis[0].code : st.kpi;
+    const kt = Object.fromEntries(kpis.map(k => [k.code, k.title]));
     const rows = d.rows.map(x => ({ ...x, v: x.kpi[kpiCode()] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
     const good = rows.filter(x => x.v !== null && x.v >= 80).length;
     const mid = rows.filter(x => x.v !== null && x.v >= 50 && x.v < 80).length;
@@ -882,7 +888,7 @@ async function viewAnalytics() {
     }
 
     const priorities = [];
-    for (const k of S.cat.kpis) {
+    for (const k of kpis) {
       const val = d.total[k.code];
       if (val === null || val === undefined) priorities.push({ code: k.code, title: k.title, val: null, gap: 100, level: 'بدون داده', action: 'ابتدا داده شاخص تکمیل و اعتبارسنجی شود.' });
       else if (val < 80) {
@@ -906,12 +912,15 @@ async function viewAnalytics() {
 
     const weakUnits = rows.filter(x => x.v !== null && x.v < 50);
     const strongUnits = rows.filter(x => x.v !== null && x.v >= 80);
+    const swCard = (title, items, tone, empty) => h('div', { style: `border:1px solid ${tone.bd};background:${tone.bg};border-radius:14px;padding:1rem;` },
+      h('div', { class: 'row sp' }, h('b', { style: `color:${tone.fg}` }, title), h('span', { class: 'priority-badge ' + tone.badge }, fa(items.length) + ' واحد')),
+      items.length ? h('div', { style: 'display:grid;gap:.45rem;margin-top:.75rem' }, items.map(x => h('div', { style: `display:flex;justify-content:space-between;gap:.5rem;padding:.55rem .7rem;background:#fff;border-radius:10px;border:1px solid ${tone.bd}` }, h('span', {}, x.name), h('b', { style: `color:${tone.fg}` }, fa(x.v) + '٪')))) : h('p', { class: 'mut', style: 'margin:.75rem 0 0' }, empty));
     box.append(h('div', { class: 'card' }, h('h2', {}, 'جمع‌بندی نقاط قوت و ضعف'),
+      h('p', { class: 'section-note' }, 'این بخش بر اساس شاخص انتخاب‌شده تهیه شده است و برای اولویت‌بندی بازدید، آموزش و پایش استفاده می‌شود.'),
       h('div', { class: 'grid2' },
-        h('div', {}, h('b', {}, 'نقاط ضعف / نیازمند مداخله'), weakUnits.length ? h('ul', {}, weakUnits.map(x => h('li', {}, `${x.name}: ${fa(x.v)}٪`))) : h('p', { class: 'mut' }, 'موردی ثبت نشده است.')),
-        h('div', {}, h('b', {}, 'نقاط قوت / الگو'), strongUnits.length ? h('ul', {}, strongUnits.map(x => h('li', {}, `${x.name}: ${fa(x.v)}٪`))) : h('p', { class: 'mut' }, 'موردی ثبت نشده است.')))));
+        swCard('نیازمند مداخله / نقاط ضعف', weakUnits, { bg: '#fff5f5', bd: '#fecaca', fg: '#b91c1c', badge: 'high' }, 'واحد زیر ۵۰٪ در این شاخص وجود ندارد.'),
+        swCard('نقاط قوت / واحدهای الگو', strongUnits, { bg: '#f0fdf4', bd: '#bbf7d0', fg: '#166534', badge: 'ok' }, 'واحد ۸۰٪ به بالا در این شاخص وجود ندارد.'))));
 
-    const insp = await api('GET', `/api/inspector-stats?period=${S.per}`);
     if (insp.s === 200 && insp.j.length) {
       const itbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'بازرس/کارشناس'), h('th', {}, 'نقش'), h('th', {}, 'تعداد خانه‌های ثبت‌شده'), h('th', {}, 'آخرین فعالیت')));
       insp.j.forEach((x, i) => itbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, (S.cat.roleFa || {})[x.role] || x.role), h('td', {}, fa(x.n)), h('td', {}, when(x.last)))));
