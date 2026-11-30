@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=34', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=35', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -296,7 +296,13 @@ function cascadeSel(cur, onch) {
       const onPathKid = kids.find(k => onPath.has(k.id));
       const sel = h('select', { title: label, 'aria-label': label });
       if (parent.type !== 'country') sel.append(h('option', { value: parent.id, selected: selected === parent.id }, parent.name));
-      if (!onPathKid && selected !== parent.id) sel.append(h('option', { value: '', selected: true, disabled: true }, 'انتخاب...'));
+      if (!onPathKid) {
+        if (selected === parent.id) {
+          if (parent.type === 'country') sel.append(h('option', { value: String(parent.id), selected: true }, 'انتخاب ' + label + '...'));
+        } else {
+          sel.append(h('option', { value: '', selected: true, disabled: true }, 'انتخاب...'));
+        }
+      }
       kids.forEach(k => sel.append(h('option', { value: k.id, selected: k.id === (onPathKid || {}).id }, k.name)));
       sel.addEventListener('change', () => { const v = +sel.value; if (!v) return; selected = v; rebuild(); onch(selected); });
       wrap.append(h('div', { class: 'cascade-step' }, h('small', {}, label), sel));
