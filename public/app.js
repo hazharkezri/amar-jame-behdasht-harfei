@@ -280,10 +280,12 @@ function cascadeSel(cur, onch) {
       }
       const onPathKid = kids.find(k => onPath.has(k.id));
       const sel = h('select', { title: label, 'aria-label': label });
+      if (parent.type !== 'country') sel.append(h('option', { value: parent.id, selected: selected === parent.id }, 'خود ' + parent.name));
+      if (!onPathKid && selected !== parent.id) sel.append(h('option', { value: '', selected: true, disabled: true }, 'انتخاب...'));
       kids.forEach(k => sel.append(h('option', { value: k.id, selected: k.id === (onPathKid || {}).id }, k.name)));
-      sel.addEventListener('change', () => { selected = +sel.value; rebuild(); onch(selected); });
+      sel.addEventListener('change', () => { const v = +sel.value; if (!v) return; selected = v; rebuild(); onch(selected); });
       wrap.append(h('div', { class: 'cascade-step' }, h('small', {}, label), sel));
-      if (!onPathKid) break; // سطح بعدی پس از انتخاب این سطح باز می‌شود
+      if (selected === parent.id || !onPathKid) break; // سطح بعدی پس از انتخاب این مرحله باز میشود
       parent = onPathKid;
     }
     const search = h('input', { class: 'cascade-search', placeholder: 'جست وجو...' });
