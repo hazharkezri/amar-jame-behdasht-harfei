@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=29', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=30', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -605,8 +605,13 @@ function recordEditor(st, host) {
   draw(); load();
 }
 async function viewRecords() {
-  const box = h('div'); $view.append(box);
-  recordEditor({ t: sessionStorageGet('tab') || S.cat.tables[0].key, unit: S.me.unit_id, q: '', off: 0, storeKey: 'tab' }, box);
+  const st = { unit: S.me.unit_id }, wrap = h('div');
+  const head = h('div', { class: 'card' });
+  const drawHead = () => { clear(head); head.append(h('div', { class: 'row sp' }, h('h1', {}, 'جدول‌ها و فهرست‌ها — ', (S.units.find(u => u.id === st.unit) || S.me.unit || {}).name || ''), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; drawHead(); drawBody(); }) : null))); };
+  const body = h('div');
+  const drawBody = () => { clear(body); recordEditor({ t: sessionStorageGet('tab') || S.cat.tables[0].key, unit: st.unit, q: '', off: 0, storeKey: 'tab' }, body); };
+  drawHead(); drawBody();
+  $view.append(head, wrap); wrap.append(body);
 }
 
 // ================= داشبورد =================
@@ -618,7 +623,7 @@ async function viewDash() {
     if (r.s !== 200) return box.append(msg('err', r.j.error));
     const d = r.j, kt = Object.fromEntries(d.kpis.map(k => [k.code, k.title])), ST = S.cat.statusFa;
     const back = d.unit.parent_id && S.units.some(u => u.id === d.unit.parent_id) ? h('button', { class: 'b sec sm', on: { click: () => { st.unit = d.unit.parent_id; load(); } } }, '↑ بالاتر') : null;
-    box.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد — ', d.unit.name), h('div', { class: 'row' }, back, periodSel(() => renderShell()))),
+    box.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد — ', d.unit.name), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : back, periodSel(() => renderShell()))),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحد\u200cهای تأییدشده محاسبه شود'),
       h('div', { class: 'row' }, ['approved', 'county_approved', 'submitted', 'returned', 'draft'].map(k => h('span', { class: 'st ' + k }, `${(ST[k]||k).split('—')[0]}: ${fa(d.status[k]||0)}`)))));
     const kp = h('div', { class: 'kpis' }, d.kpis.map(k => { const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null, df = (pv !== null && v !== null && pv !== undefined) ? v - pv : null;
@@ -796,57 +801,91 @@ async function viewUsers() {
 
 // ================= تحلیل و شاخص‌ها =================
 async function viewAnalytics() {
-  const st = { unit: S.me.unit_id, kpi: S.cat.kpis[0], only: false }, box = h('div');
+  const st = { unit: S.me.unit_id, kpi: S.cat.kpis[0].code || S.cat.kpis[0], only: false }, box = h('div');
   $view.append(box);
+  const ST = S.cat.statusFa, kt = Object.fromEntries(S.cat.kpis.map(k => [k.code, k.title]));
+  const kpiCode = () => typeof st.kpi === 'string' ? st.kpi : st.kpi.code;
   async function load() {
-    const r = await api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`); clear(box);
+    const r = await api('GET', `/api/dashboard?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`);
+    clear(box);
     if (r.s !== 200) return box.append(msg('err', r.j.error));
-    const d = r.j, ST = S.cat.statusFa, kt = Object.fromEntries(d.kpis.map(k => [k.code, k.title]));
-    const rows = d.rows.map(x => ({ ...x, v: x.kpi[st.kpi] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
-    const unitName = (S.units.find(u => u.id === st.unit) || {}).name || d.unit.name;
+    const d = r.j, unitName = (S.units.find(u => u.id === st.unit) || {}).name || d.unit.name;
+    const rows = d.rows.map(x => ({ ...x, v: x.kpi[kpiCode()] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
+    const good = rows.filter(x => x.v !== null && x.v >= 80).length;
+    const mid = rows.filter(x => x.v !== null && x.v >= 50 && x.v < 80).length;
+    const weak = rows.filter(x => x.v !== null && x.v < 50).length;
+
     box.append(h('div', { class: 'card' },
-      h('div', { class: 'row sp' },
-        h('h1', {}, 'تحلیل و شاخص‌ها — ', unitName),
-        h('div', { class: 'row' },
-          h('button', { class: 'b sec sm', on: { click: () => { if (d.unit.parent_id) { st.unit = d.unit.parent_id; load(); } } } }, '↑ بالاتر'),
-          periodSel(() => renderShell()))),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط تأییدشده‌ها'),
-      h('div', { class: 'row' }, S.cat.kpis.map(function (k) { return h('button', { class: 'pill' + (k === st.kpi ? ' on' : ''), on: { click: function () { st.kpi = k; load(); } } }, kt[k]); }))));
-    // KPI summary
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص کل واحد'), h('div', { class: 'kpis' }, d.kpis.map(function (k) { return h('div', { class: 'kpi' }, h('b', {}, d.total[k.code] === null ? '—' : fa(d.total[k.code]) + '٪'), h('span', {}, k.title)); }))));
-    // Ranking table
-    const tbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, kt[st.kpi]), h('th', {}, 'نقاط قوت/ضعف')));
-    rows.forEach((x, i) => {
-      const strong = x.v !== null && x.v >= 80; const weak = x.v !== null && x.v < 50;
-      tbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, ST[x.status].split('—')[0])), h('td', {}, x.v === null ? '—' : fa(x.v) + '٪'), h('td', {}, strong ? '✓ قوی' : weak ? '⚠ ضعیف — نیاز به مداخله' : '—')));
+      h('div', { class: 'row sp' }, h('h1', {}, 'تحلیل، شاخص‌ها و اولویت مداخله — ', unitName),
+        h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : null, periodSel(() => renderShell()))),
+      h('div', { class: 'row' },
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط تأییدشده‌ها'),
+        h('span', { class: 'mut' }, `واحدهای زیرمجموعه: ${fa(rows.length)} | قوی: ${fa(good)} | متوسط: ${fa(mid)} | نیازمند مداخله: ${fa(weak)}`))));
+
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص‌های کل واحد'),
+      h('div', { class: 'kpis' }, d.kpis.map(k => {
+        const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null;
+        const df = (pv !== null && v !== null && pv !== undefined) ? Math.round((v - pv) * 100) / 100 : null;
+        const el = h('div', { class: 'kpi' + (k.code === kpiCode() ? ' on' : ''), tabindex: 0, role: 'button',
+          on: { click: () => { st.kpi = k.code; load(); }, keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } },
+          h('b', {}, v === null || v === undefined ? '—' : fa(v) + '٪'), h('span', {}, k.title),
+          df !== null ? h('i', { class: df >= 0 ? 'up' : 'dn' }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' نسبت به دوره قبل') : null);
+        el.style.setProperty('--v', (v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))) + '%');
+        return el;
+      }))));
+
+    const W = 560, BH = 28, H = Math.max(70, rows.length * BH + 14);
+    const svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[kpiCode()] });
+    const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
+    rows.forEach((r, i) => {
+      const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280;
+      const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
+      svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
+      svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
+      svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪'));
     });
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحد\u200cها بر اساس ' + kt[st.kpi]), h('div', { class: 'scroll' }, tbl)));
-    // Weaknesses / interventions
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'نمودار مقایسه‌ای — ' + (kt[kpiCode()] || '')),
+      h('p', { class: 'mut' }, 'سبز: ۸۰٪ و بالاتر، زرد: ۵۰ تا ۷۹٪، قرمز: زیر ۵۰٪، خاکستری: بدون داده'), svgEl));
+
+    const rankTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, kt[kpiCode()] || 'شاخص'), h('th', {}, 'تفسیر')));
+    rows.forEach((x, i) => {
+      const status = x.v == null ? 'بدون داده' : x.v >= 80 ? 'قوی' : x.v >= 50 ? 'متوسط' : 'نیازمند مداخله';
+      rankTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, x.v == null ? '—' : fa(x.v) + '٪'), h('td', {}, status)));
+    });
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحدها'), h('div', { class: 'scroll' }, rankTbl)));
+
+    const priorities = [];
+    for (const k of S.cat.kpis) {
+      const val = d.total[k.code];
+      if (val === null || val === undefined) priorities.push({ code: k.code, title: k.title, val: null, gap: 100, level: 'بدون داده', action: 'ابتدا داده شاخص تکمیل و اعتبارسنجی شود.' });
+      else if (val < 80) {
+        const gap = Math.round((80 - val) * 100) / 100;
+        const level = val < 50 ? 'فوری' : 'مهم';
+        const action = val < 50
+          ? 'بازرسی هدفمند، آموزش بازرس/کارشناس، پایش هفتگی و ثبت مستند اقدامات اصلاحی.'
+          : 'پایش ماهانه، رفع موانع اجرایی و بازبینی واحدهای با عملکرد پایین.';
+        priorities.push({ code: k.code, title: k.title, val, gap, level, action });
+      }
+    }
+    priorities.sort((a, b) => b.gap - a.gap);
+    const pTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'اولویت'), h('th', {}, 'شاخص'), h('th', {}, 'مقدار فعلی'), h('th', {}, 'فاصله تا هدف ۸۰٪'), h('th', {}, 'سطح'), h('th', {}, 'مداخله پیشنهادی')));
+    priorities.forEach((p, i) => pTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, p.title), h('td', {}, p.val == null ? '—' : fa(p.val) + '٪'), h('td', {}, p.val == null ? '—' : fa(p.gap) + '٪'), h('td', {}, p.level), h('td', { class: 'l' }, p.action))));
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'اولویت مداخله و تحلیل اجرایی'),
+      priorities.length ? h('div', { class: 'scroll' }, pTbl) : msg('ok', 'همه شاخص‌های دارای داده در وضعیت مطلوب (۸۰٪ و بالاتر) هستند.')));
+
     const weakUnits = rows.filter(x => x.v !== null && x.v < 50);
-    if (weakUnits.length) box.append(h('div', { class: 'card' }, h('h2', {}, 'نقاط ضعف و مداخلات پیشنهادی'), h('ul', {}, weakUnits.map(x => h('li', {}, x.name + ' — ' + kt[st.kpi] + ': ' + fa(x.v) + '٪. پیشنهاد: بازرسی هدفمند، آموزش، و پایش ماهانه.')))));
     const strongUnits = rows.filter(x => x.v !== null && x.v >= 80);
-    if (strongUnits.length) box.append(h('div', { class: 'card' }, h('h2', {}, 'نقاط قوت'), h('ul', {}, strongUnits.map(x => h('li', {}, x.name + ' — ' + kt[st.kpi] + ': ' + fa(x.v) + '٪. الگو برای سایر واحد\u200cها.')))));
-    // Verification section
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'راستی‌آزمایی (Audit)'), h('p', { class: 'mut' }, 'برای بررسی یکپارچگی داده‌ها، از بخش «مدیریت ستاد» ← «ممیزی» استفاده کنید. هشدار\u200cهای منطقی در صفحه‌ی «تأیید ارسال‌ها» قابل مشاهده است.')));
-    // Inspector ranking
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'جمع‌بندی نقاط قوت و ضعف'),
+      h('div', { class: 'grid2' },
+        h('div', {}, h('b', {}, 'نقاط ضعف / نیازمند مداخله'), weakUnits.length ? h('ul', {}, weakUnits.map(x => h('li', {}, `${x.name}: ${fa(x.v)}٪`))) : h('p', { class: 'mut' }, 'موردی ثبت نشده است.')),
+        h('div', {}, h('b', {}, 'نقاط قوت / الگو'), strongUnits.length ? h('ul', {}, strongUnits.map(x => h('li', {}, `${x.name}: ${fa(x.v)}٪`))) : h('p', { class: 'mut' }, 'موردی ثبت نشده است.')))));
+
     const insp = await api('GET', `/api/inspector-stats?period=${S.per}`);
     if (insp.s === 200 && insp.j.length) {
       const itbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'بازرس/کارشناس'), h('th', {}, 'نقش'), h('th', {}, 'تعداد خانه‌های ثبت‌شده'), h('th', {}, 'آخرین فعالیت')));
       insp.j.forEach((x, i) => itbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, (S.cat.roleFa || {})[x.role] || x.role), h('td', {}, fa(x.n)), h('td', {}, when(x.last)))));
-      box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی بازرسان/کارشناسان'), h('div', { class: 'scroll' }, itbl)));
+      box.append(h('div', { class: 'card' }, h('h2', {}, 'عملکرد کارشناسان/بازرسان'), h('div', { class: 'scroll' }, itbl)));
     }
-    // Chart
-    const W = 500, BH = 22, H = Math.max(60, rows.length * BH + 10);
-    const svgEl = svg('svg', { class: 'bars', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[st.kpi] });
-    const mx = Math.max(1, ...rows.map(r => r.v || 0));
-    rows.forEach((r, i) => {
-      const y = 5 + i * BH, w = r.v ? (r.v / mx) * 260 : 0;
-      const col = r.v !== null && r.v >= 80 ? '#0f8a79' : r.v !== null && r.v < 50 ? '#b91c1c' : '#2563eb';
-      svgEl.append(svg('text', { x: W - 4, y: y + 15, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 24)));
-      svgEl.append(svg('rect', { x: W - 100 - w, y: y + 2, width: Math.max(w, 1), height: 16, rx: 3, fill: col }));
-      svgEl.append(svg('text', { x: W - 104 - w, y: y + 15, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v === null ? '—' : fa(r.v) + '٪'));
-    });
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'نمودار ' + kt[st.kpi]), svgEl));
   }
   load();
 }
