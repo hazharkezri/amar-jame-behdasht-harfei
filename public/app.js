@@ -85,7 +85,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=30', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=31', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -818,41 +818,68 @@ async function viewAnalytics() {
     box.append(h('div', { class: 'card' },
       h('div', { class: 'row sp' }, h('h1', {}, 'تحلیل، شاخص‌ها و اولویت مداخله — ', unitName),
         h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { st.unit = v; load(); }) : null, periodSel(() => renderShell()))),
-      h('div', { class: 'row' },
-        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط تأییدشده‌ها'),
-        h('span', { class: 'mut' }, `واحدهای زیرمجموعه: ${fa(rows.length)} | قوی: ${fa(good)} | متوسط: ${fa(mid)} | نیازمند مداخله: ${fa(weak)}`))));
+      h('p', { class: 'section-note' }, 'نمای تحلیلی برای مقایسه عملکرد واحدها، شناسایی شکاف تا هدف و تعیین اولویت مداخله بر اساس داده‌های همین دوره.'),
+      h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده در محاسبه لحاظ شوند')),
+      h('div', { class: 'analytics-hero' },
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(rows.length)), h('span', {}, 'واحد زیرمجموعه')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(good)), h('span', {}, 'وضعیت قوی (۸۰٪ به بالا)')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(mid)), h('span', {}, 'وضعیت متوسط (۵۰ تا ۷۹٪)')),
+        h('div', { class: 'analytics-stat' }, h('b', {}, fa(weak)), h('span', {}, 'نیازمند مداخله (زیر ۵۰٪)')))));
 
     box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص‌های کل واحد'),
-      h('div', { class: 'kpis' }, d.kpis.map(k => {
+      h('p', { class: 'section-note' }, 'برای مشاهده جزئیات مقایسه‌ای، روی هر شاخص کلیک کنید.'),
+      h('div', { class: 'kpi-grid' }, d.kpis.map(k => {
         const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null;
         const df = (pv !== null && v !== null && pv !== undefined) ? Math.round((v - pv) * 100) / 100 : null;
-        const el = h('div', { class: 'kpi' + (k.code === kpiCode() ? ' on' : ''), tabindex: 0, role: 'button',
+        const tone = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
+        const el = h('div', { class: 'kpi-card' + (k.code === kpiCode() ? ' on' : ''), tabindex: 0, role: 'button',
           on: { click: () => { st.kpi = k.code; load(); }, keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } },
-          h('b', {}, v === null || v === undefined ? '—' : fa(v) + '٪'), h('span', {}, k.title),
-          df !== null ? h('i', { class: df >= 0 ? 'up' : 'dn' }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' نسبت به دوره قبل') : null);
-        el.style.setProperty('--v', (v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))) + '%');
+          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null ? 'بدون داده' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
+          h('div', { class: 'name' }, k.title),
+          df !== null ? h('div', { class: 'delta ' + (df >= 0 ? 'up' : 'dn') }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' درصد نسبت به دوره قبل') : h('div', { class: 'delta' }, 'داده دوره قبل برای مقایسه موجود نیست'),
+          h('div', { class: 'bar' }, h('i', { style: `--v:${v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))}%` })));
         return el;
       }))));
 
-    const W = 560, BH = 28, H = Math.max(70, rows.length * BH + 14);
-    const svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[kpiCode()] });
-    const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
-    rows.forEach((r, i) => {
-      const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280;
-      const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
-      svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
-      svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
-      svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪'));
-    });
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'نمودار مقایسه‌ای — ' + (kt[kpiCode()] || '')),
-      h('p', { class: 'mut' }, 'سبز: ۸۰٪ و بالاتر، زرد: ۵۰ تا ۷۹٪، قرمز: زیر ۵۰٪، خاکستری: بدون داده'), svgEl));
+    if (rows.length) {
+      const W = 560, BH = 28, H = Math.max(70, rows.length * BH + 14);
+      const svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[kpiCode()] });
+      const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
+      rows.forEach((r, i) => {
+        const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280;
+        const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
+        svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
+        svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
+        svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪'));
+      });
+      box.append(h('div', { class: 'card' }, h('h2', {}, 'نمودار مقایسه‌ای — ' + (kt[kpiCode()] || '')),
+        h('div', { class: 'legend' },
+          h('span', {}, h('i', { style: 'background:#0f8a79' }), 'قوی (۸۰٪ به بالا)'),
+          h('span', {}, h('i', { style: 'background:#d97706' }), 'متوسط (۵۰ تا ۷۹٪)'),
+          h('span', {}, h('i', { style: 'background:#dc2626' }), 'نیازمند مداخله (زیر ۵۰٪)'),
+          h('span', {}, h('i', { style: 'background:#9ca3af' }), 'بدون داده')),
+        h('div', { class: 'chart-wrap' }, svgEl)));
 
-    const rankTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, kt[kpiCode()] || 'شاخص'), h('th', {}, 'تفسیر')));
-    rows.forEach((x, i) => {
-      const status = x.v == null ? 'بدون داده' : x.v >= 80 ? 'قوی' : x.v >= 50 ? 'متوسط' : 'نیازمند مداخله';
-      rankTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, x.v == null ? '—' : fa(x.v) + '٪'), h('td', {}, status)));
-    });
-    box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحدها'), h('div', { class: 'scroll' }, rankTbl)));
+      const rankTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, kt[kpiCode()] || 'شاخص'), h('th', {}, 'تفسیر')));
+      rows.forEach((x, i) => {
+        const status = x.v == null ? 'بدون داده' : x.v >= 80 ? 'قوی' : x.v >= 50 ? 'متوسط' : 'نیازمند مداخله';
+        rankTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, x.v == null ? '—' : fa(x.v) + '٪'), h('td', {}, status)));
+      });
+      box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحدها'), h('p', { class: 'section-note' }, 'رتبه‌بندی بر اساس شاخص انتخاب‌شده انجام شده است؛ برای مقایسه شاخص دیگر روی کارت همان شاخص کلیک کنید.'), h('div', { class: 'scroll' }, rankTbl)));
+
+      const cmpHead = h('tr', {}, h('th', {}, 'واحد'), d.kpis.map(k => h('th', {}, k.title)));
+      const cmpTbl = h('table', { class: 'tbl matrix' }, cmpHead);
+      d.rows.forEach(x => {
+        cmpTbl.append(h('tr', {}, h('td', { class: 'l' }, x.name), d.kpis.map(k => {
+          const v = x.kpi[k.code];
+          const cls = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
+          return h('td', {}, v == null ? '—' : h('span', { class: 'priority-badge ' + cls }, fa(v) + '٪'));
+        })));
+      });
+      box.append(h('div', { class: 'card' }, h('h2', {}, 'مقایسه همه شاخص‌ها در واحدهای زیرمجموعه'), h('p', { class: 'section-note' }, 'این جدول برای مقایسه سریع عملکرد هر واحد در تمام شاخص‌هاست.'), h('div', { class: 'scroll' }, cmpTbl)));
+    } else {
+      box.append(msg('info', 'برای این واحد زیرمجموعه قابل مقایسه وجود ندارد؛ شاخص‌های کل واحد و اولویت مداخله در ادامه نمایش داده شده‌اند.'));
+    }
 
     const priorities = [];
     for (const k of S.cat.kpis) {
@@ -869,8 +896,12 @@ async function viewAnalytics() {
     }
     priorities.sort((a, b) => b.gap - a.gap);
     const pTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'اولویت'), h('th', {}, 'شاخص'), h('th', {}, 'مقدار فعلی'), h('th', {}, 'فاصله تا هدف ۸۰٪'), h('th', {}, 'سطح'), h('th', {}, 'مداخله پیشنهادی')));
-    priorities.forEach((p, i) => pTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, p.title), h('td', {}, p.val == null ? '—' : fa(p.val) + '٪'), h('td', {}, p.val == null ? '—' : fa(p.gap) + '٪'), h('td', {}, p.level), h('td', { class: 'l' }, p.action))));
+    priorities.forEach((p, i) => {
+      const cls = p.val == null ? 'na' : p.val < 50 ? 'high' : 'mid';
+      pTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, p.title), h('td', {}, p.val == null ? '—' : fa(p.val) + '٪'), h('td', {}, p.val == null ? '—' : fa(p.gap) + '٪'), h('td', {}, h('span', { class: 'priority-badge ' + cls }, p.level)), h('td', { class: 'l' }, p.action)));
+    });
     box.append(h('div', { class: 'card' }, h('h2', {}, 'اولویت مداخله و تحلیل اجرایی'),
+      h('p', { class: 'section-note' }, 'اولویتها بر اساس فاصله تا هدف ۸۰ درصد مرتب شدهاند؛ ابتدا شاخصهای فوری را پیگیری کنید.'),
       priorities.length ? h('div', { class: 'scroll' }, pTbl) : msg('ok', 'همه شاخص‌های دارای داده در وضعیت مطلوب (۸۰٪ و بالاتر) هستند.')));
 
     const weakUnits = rows.filter(x => x.v !== null && x.v < 50);
