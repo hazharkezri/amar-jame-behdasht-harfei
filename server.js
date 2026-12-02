@@ -115,10 +115,13 @@ function canDecideStage(actor, unitId, status) {
   return false;
 }
 const editable = (per, unit) => ['draft', 'returned'].includes(getSub(per, unit).status);
-function makeStatelessSession(u) {
-  const payload = Buffer.from(JSON.stringify({ uid: u.id, csrf: crypto.randomBytes(24).toString('hex'), created: now() })).toString('base64url');
-  return payload + '.' + L.hmac(payload);
+function mintStateless(u, created = now(), csrf = crypto.randomBytes(24).toString('hex')) {
+  const payload = Buffer.from(JSON.stringify({ uid: u.id, csrf, created })).toString('base64url');
+  const sid = payload + '.' + L.hmac(payload);
+  const o = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  return { sid, csrf, created };
 }
+function makeStatelessSession(u) { const m = mintStateless(u); return m.sid; }
 function readStateless(sid) {
   const parts = String(sid).split('.'); if (parts.length !== 2) return null;
   const [payload, sig] = parts; if (!payload || !sig || L.hmac(payload) !== sig) return null;
@@ -133,12 +136,16 @@ function otpValid(u, code, nid) {
   const step = Math.floor(now() / 300e3);
   return [step, step - 1].some(s => otpCodeAt(nid, s) === code);
 }
-function session(req) {
+function slideStateless(u, csrf, created) { const m = mintStateless(u, created, csrf); return { sid: m.sid, csrf: m.csrf, created: m.created }; }
+function session(req, res) {
   const sid = cookies(req).sid; if (!sid) return null;
   if (STATELESS) {
     const o = readStateless(sid); if (!o) return null;
     const u = db.prepare("SELECT * FROM users WHERE id=? AND status='active'").get(o.uid); if (!u) return null;
-    return { s: { csrf: o.csrf, created: o.created, token_hash: L.sha(sid) }, u };
+    // نشست نامضمن: با هر درخواست معتبر، شناسه و زمان سلایقه‌ای (اسلینگ) تمدید می‌شود تا رفرش به‌صورت خودکار جاودانه بماند.
+    const m = slideStateless(u, o.csrf, now());
+    try { res.setHeader('Set-Cookie', `sid=${m.sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${process.env.COOKIE_SECURE !== '0' ? '; Secure' : ''}`); } catch (e) { }
+    return { s: { csrf: o.csrf, created: m.created, token_hash: L.sha(m.sid) }, u };
   }
   const s = db.prepare('SELECT * FROM sessions WHERE token_hash=?').get(L.sha(sid)); if (!s) return null;
   if (now() - s.last > IDLE || now() - s.created > ABS) { db.prepare('DELETE FROM sessions WHERE token_hash=?').run(s.token_hash); return null; }
@@ -935,26 +942,43 @@ R('GET', '/api/dashboard', (c) => {
   const rows = kids.map(k => { const s = getSub(per, k.id).status; status[s]++; return { id: k.id, name: k.name, status: s, filled: db.prepare('SELECT COUNT(*) n FROM entries WHERE period_id=? AND unit_id=?').get(per, k.id).n, kpi: pick(computeReport(sums(per, k.id, only))) }; });
   send(c.res, 200, { unit: unitOf(unit), total, prev: prev ? { label: prev.label, kpi: pick(computeReport(sums(prev.id, unit, only))) } : null, status, rows, kpis: KPIS.map(k => ({ code: k, title: (REP.find(r => r.code === k) || {}).title })) });
 });
+const pctCellStyle = (v, pct) => {
+  if (!pct || v === null || v === undefined || v === '') return 0;
+  const n = Number(v); if (!isFinite(n) || n > 100 || n < 0) return 6;
+  return n >= 80 ? 7 : n >= 50 ? 10 : 6;
+};
 const indSheet = (m, own) => {
+  const label = (db.prepare('SELECT label FROM periods WHERE id=?').get(m.per) || {}).label || '';
   const head = ['کد شاخص', 'عنوان شاخص', ...m.cols.map(x => x.name.replace(/ \(جمع\)$/, ''))], rows = [[], [], [], head];
-  rows[0] = ['آمار جامع گروه سلامت کار — ' + (db.prepare('SELECT label FROM periods WHERE id=?').get(m.per) || {}).label]; rows[0].__style = 2;
+  rows[0] = ['آمار جامع گروه سلامت کار — ' + label]; rows[0].__style = 2;
+  rows[1] = ['سامانه جامع آمار بهداشت حرفه‌ای — خروجی رسمی دوره ' + label]; rows[1].__style = 9;
+  rows[2] = ['راهنما: ستون «جمع» شامل تمام واحدهای پایینتر است. رنگها در شیت گزارش: سبز ۸۰٪ به بالا، زرد ۵۰–۷۹٪، قرمز زیر ۵۰٪ یا نیاز به بازنگری.']; rows[2].__style = 8;
   for (const it of CAT.layout) {
     if (it.t === 'sec') { const r = [null, it.title]; r.__style = 4; rows.push(r); }
     else if (it.t === 'ind' && IND[it.id].kind === 'num') rows.push([it.id, IND[it.id].title, ...own.map(s => s[it.id] ?? null)]);
   }
-  return { name: 'ورود آمار', header: 4, headStyle: true, widths: [14, 70, ...m.cols.map(() => 16)], rows, freeze: { row: 4, col: 2 }, wrapB: true };
+  return { name: 'ورود آمار', header: 4, headStyle: true, widths: [14, 70, ...m.cols.map(() => 16)], rows, freeze: { row: 4, col: 2 }, wrapB: true,
+    cellStyle: (ri, ci, v, base) => {
+      if (ri < 4) return base;
+      if (ci >= 2 && m.cols[ci - 2] && m.cols[ci - 2].total) return 5;
+      return base;
+    } };
 };
 R('GET', '/api/export.xlsx', (c) => {
   const m = matrix(c); if (!m) return fail(c.res, 403, 'اجازه ندارید.');
   const own = m.cols.map(col => numVals(m.per, col.id));
   const s1 = indSheet(m, own);
-  const rep = [['گزارش محاسباتی و درصدی'], [], [], ['کد', 'شاخص', ...m.cols.map(x => x.name)]];
-  rep[0].__style = 2;
+  const label = (db.prepare('SELECT label FROM periods WHERE id=?').get(m.per) || {}).label || '';
+  const guide = (text) => { const r = [text]; r.__style = 8; return r; };
+  const rep = [['گزارش محاسباتی و درصدی'], [`سامانه جامع آمار بهداشت حرفه\u00e8ی — ${label}`], guide('راهنما: سبز ≥80٪، زرد 50–79٪، قرمز <50٪؛ عدد بالای 100 یا خالی به معنی «نیاز به بازنگری» است.'), ['کد', 'شاخص', ...m.cols.map(x => x.name)]];
+  rep[0].__style = 2; rep[1].__style = 9;
   for (const r of REP) rep.push([r.code, r.title, ...m.data.map(d => d.r[r.code])]);
-  const sm = [['جمع زیرمجموعه‌ها (شامل همه‌ی سطوح پایین‌تر)'], [], [], ['کد شاخص', 'عنوان شاخص', ...m.cols.map(x => x.name)]]; sm[0].__style = 2;
+  rep.push(guide('منبع: جمع داده\u200cهای ثبت\u200cشده در دوره انتخابی. ستون نخست شامل جمع تمام زیرمجموعه\u200cهاست.'));
+  const sm = [['جمع زیرمجموعه‌ها (شامل همه‌ی سطوح پایین‌تر)'], [`سامانه جامع آمار بهداشت حرفه‌ای — ${label}`], guide('هر ستون، جمع واحد و تمام واحدهای زیردست آن است؛ میانگین‌ها دوباره از جمع محاسبه می‌شوند.'), ['کد شاخص', 'عنوان شاخص', ...m.cols.map(x => x.name)]]; sm[0].__style = 2; sm[1].__style = 9;
+  sm.push(guide('برای بررسی جزئیات هر مرکز، از خروجی تکتک واحدها یا شیت «ورود آمار» استفاده کنید.'));
   for (const it of CAT.indicators) if (it.kind === 'num') sm.push([it.id, it.title, ...m.data.map(d => d.s[it.id] ?? null)]);
   audit(c.u.id, 'export', { unit: m.unit }, c.ip);
-  file(c.res, `آمار-${unitOf(m.unit).name}.xlsx`, X.build([s1, { name: 'جمع زیرمجموعه‌ها', header: 4, widths: [14, 70, ...m.cols.map(() => 16)], rows: sm, freeze: { row: 4, col: 2 } }, { name: 'گزارش محاسباتی', header: 4, widths: [12, 70, ...m.cols.map(() => 16)], rows: rep, freeze: { row: 4, col: 2 } }]), XLSX_T);
+  file(c.res, `آمار-${unitOf(m.unit).name}.xlsx`, X.build([s1, { name: 'جمع زیرمجموعه‌ها', header: 4, widths: [14, 70, ...m.cols.map(() => 16)], rows: sm, freeze: { row: 4, col: 2 }, wrapB: true,   cellStyle: (ri, ci, v, base) => (ri >= 4 && ci >= 2 && m.cols[ci - 2] && m.cols[ci - 2].total) ? 5 : base }, { name: 'گزارش محاسباتی', header: 4, widths: [12, 70, ...m.cols.map(() => 16)], rows: rep, freeze: { row: 4, col: 2 }, wrapB: true,   cellStyle: (ri, ci, v, base) => { const row = REP[ri - 4]; return (ri >= 4 && ci >= 2 && row) ? pctCellStyle(v, row.pct) : base; } }]), XLSX_T);
 });
 R('POST', '/api/import/entries', (c) => {
   const per = db.prepare('SELECT * FROM periods WHERE id=?').get(+c.b.period); if (!per || per.status !== 'open') return fail(c.res, 400, 'دوره بسته یا نامعتبر است.');
@@ -1088,7 +1112,7 @@ const server = http.createServer(async (req, res) => {
         ctx.b = await body(req, rt.r.big ? 15e6 : 1e6);
       }
       if (rt.r.auth) {
-        const ss = session(req); if (!ss) return fail(res, 401, 'نیاز به ورود');
+        const ss = session(req, res); if (!ss) return fail(res, 401, 'نیاز به ورود');
         if (req.method !== 'GET' && req.headers['x-csrf'] !== ss.s.csrf) return fail(res, 403, 'درخواست نامعتبر (CSRF)');
         Object.assign(ctx, { u: ss.u, s: ss.s });
       }

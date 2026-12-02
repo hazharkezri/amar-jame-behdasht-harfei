@@ -37,6 +37,20 @@ async function download(path, fallback) {
   const cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename\*=UTF-8''([^;]+)/), name = m ? decodeURIComponent(m[1]) : fallback;
   const url = URL.createObjectURL(await r.blob()); const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+// خروجی PDF از طریق چاپ مرورگر: متن فارسی و جداول همانند صفحه حفظ میشود.
+function savePdf(title, subtitle) {
+  const head = h('div', { class: 'report-print-head' },
+    h('h1', {}, 'سامانه جامع آمار بهداشت حرفه‌ای'),
+    h('h2', {}, title),
+    h('p', {}, [subtitle, `تاریخ تهیه: ${new Date().toLocaleDateString('fa-IR')}`].filter(Boolean).join(' — ')));
+  document.body.prepend(head);
+  const done = () => { head.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 60);
+}
+function pdfBtn(title, subtitle) {
+  return h('button', { class: 'b sec sm', title: 'در پنجره چاپ، مقصد را «ذخیره به عنوان PDF» انتخاب کنید.', on: { click: () => savePdf(title, subtitle) } }, 'خروجی PDF');
+}
 const b64 = (file) => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(file); });
 const msg = (cls, t) => h('div', { class: 'msg ' + cls, role: cls === 'err' ? 'alert' : 'status' }, t);
 const field = (label, input) => h('label', { class: 'f' }, h('span', {}, label), input);
@@ -85,7 +99,7 @@ const warnText = (w) => `«${IND[w.a].title}» (${fmt(w.got)}) از جمع «${w
 
 // ---------- شروع
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=35', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=37', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
   const c = await api('GET', '/api/catalog'); if (c.s !== 200) { $app.textContent = 'خطا در بارگذاری. صفحه را تازه کنید.'; return; }
   S.cat = c.j; prepCatalog();
   const m = await api('GET', '/api/me');
@@ -215,7 +229,12 @@ async function renderShell() {
   $app.append(side, h('div', { class: 'side-backdrop', on: { click: closeSide } }),
     h('header', { class: 'top' },
       h('button', { class: 'burger', 'aria-label': 'باز کردن منو', title: 'منو', on: { click: () => document.body.classList.toggle('side-open') } }, '☰'),
-      h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
+      h('div', { class: 'top-main' },
+        h('div', { class: 'brand' }, h('span', {}, 'آمار بهداشت حرفه‌ای'), h('span', { class: 'sep' }, '·'), h('span', { class: 'unit' }, S.me.unit.name)),
+        h('div', { class: 'top-meta' },
+          h('div', { class: 'who-txt' }, h('b', {}, S.me.full_name), h('span', {}, isMgrRole(S.me.role) ? 'مسئول' : 'کارشناس')),
+          h('span', { class: 'sep' }, '·'),
+          h('div', { class: 'who-txt' }, h('b', {}, (S.periods.find(p => p.id === S.per) || {}).label || ''), h('span', {}, 'دوره آماری')))),
       h('span', { id: 'net', class: 'net' }),
       h('div', { class: 'actions' },
         (() => { const dark = document.documentElement.dataset.theme === 'dark'; return h('button', { class: 'theme', 'aria-label': dark ? 'حالت روشن' : 'حالت تیره', title: dark ? 'حالت روشن' : 'حالت تیره', on: { click: () => { const next = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = next; try { localStorage.setItem('amar.theme', next); } catch (e) { } renderShell(); } } }, dark ? '☀' : '☾'); })(),
@@ -325,6 +344,12 @@ function cascadeSel(cur, onch) {
   }
   rebuild();
   return wrap;
+}
+// انتخابگر واحد برای فرمها: همان آبشار کامل تا خانه بهداشت، با مقدار قابل خواندن هنگام ثبت.
+function unitPicker(cur) {
+  let value = +cur;
+  const el = cascadeSel(cur, v => { value = v; });
+  return { el, get: () => value };
 }
 
 // ================= ورود آمار =================
@@ -660,9 +685,9 @@ async function viewDash() {
     const good = rows.filter(x => x.v != null && x.v >= 80).length, mid = rows.filter(x => x.v != null && x.v >= 50 && x.v < 80).length, weak = rows.filter(x => x.v != null && x.v < 50).length;
     const back = d.unit.parent_id && S.units.some(u => u.id === d.unit.parent_id) ? h('button', { class: 'b sec sm', on: { click: () => { st.unit = d.unit.parent_id; load(); } } }, '↑ بالاتر') : null;
     box.append(h('div', { class: 'card' },
-      h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد عملکرد — ', d.unit.name), h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { S.viewUnit = v; st.unit = v; load(); }) : back, periodSel(refreshView))),
+      h('div', { class: 'row sp' }, h('h1', {}, 'داشبورد عملکرد — ', d.unit.name), h('div', { class: 'row no-print' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { S.viewUnit = v; st.unit = v; load(); }) : back, periodSel(refreshView), pdfBtn('داشبورد عملکرد', `${d.unit.name} — ${(S.periods.find(p => p.id === S.per) || {}).label || ''}`), h('button', { class: 'b sec sm', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`, 'داشبورد.xlsx') } }, 'خروجی اکسل'))),
       h('p', { class: 'section-note' }, 'نمای کلی وضعیت شاخص‌ها و عملکرد واحدهای زیرمجموعه در دوره انتخابی.'),
-      h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده محاسبه شود')),
+      h('div', { class: 'row no-print' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده محاسبه شود')),
       h('div', { class: 'analytics-hero' },
         h('div', { class: 'analytics-stat' }, h('b', {}, fa(rows.length)), h('span', {}, 'واحد زیرمجموعه')),
         h('div', { class: 'analytics-stat' }, h('b', {}, fa(good)), h('span', {}, 'قوی (۸۰٪ به بالا)')),
@@ -672,9 +697,9 @@ async function viewDash() {
     box.append(h('div', { class: 'card' }, h('h2', {}, 'شاخص‌های کل واحد'), h('p', { class: 'section-note' }, 'روی هر شاخص کلیک کنید تا نمودار و جدول زیر بر اساس آن به‌روزرسانی شود.'),
       h('div', { class: 'kpi-grid' }, kpis.map(k => {
         const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null, df = (pv != null && v != null) ? Math.round((v - pv) * 100) / 100 : null;
-        const tone = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
+        const tone = v == null || v > 100 ? 'high' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
         return h('div', { class: 'kpi-card' + (k.code === st.kpi ? ' on' : ''), tabindex: 0, role: 'button', on: { click: () => { st.kpi = k.code; load(); }, keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } },
-          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null ? 'بدون داده' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
+          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null || v > 100 ? 'نیاز به بازنگری' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
           h('div', { class: 'name' }, k.title),
           df !== null ? h('div', { class: 'delta ' + (df >= 0 ? 'up' : 'dn') }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' درصد نسبت به دوره قبل') : h('div', { class: 'delta' }, 'مقایسه دوره قبل موجود نیست'),
           h('div', { class: 'bar' }, h('i', { style: `--v:${v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))}%` })));
@@ -683,7 +708,7 @@ async function viewDash() {
       const W = 560, BH = 28, H = Math.max(70, rows.length * BH + 14);
       const svgEl = svg('svg', { class: 'bars', direction: 'ltr', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': kt[st.kpi] });
       const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
-      rows.forEach((r, i) => { const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280; const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
+      rows.forEach((r, i) => { const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280; const col = r.v == null || r.v > 100 ? '#b91c1c' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
         svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
         svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
         svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪')); });
@@ -692,7 +717,7 @@ async function viewDash() {
         h('div', { class: 'chart-wrap' }, svgEl)));
     }
     box.append(h('div', { class: 'card' }, h('h2', {}, 'جزئیات واحدهای زیرمجموعه'), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, 'شاخص‌های پرشده'), kpis.map(k => h('th', {}, k.title))),
-      d.rows.map(x => h('tr', {}, h('td', { class: 'l' }, S.units.some(u => u.parent_id === x.id) ? h('a', { href: '#', on: { click: e => { e.preventDefault(); st.unit = x.id; load(); } } }, x.name) : x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, fa(x.filled)), kpis.map(k => { const v = x.kpi[k.code]; const cls = v == null ? '' : v >= 80 ? ' style="color:#166534;font-weight:700"' : v < 50 ? ' style="color:#b91c1c;font-weight:700"' : ' style="color:#92400e;font-weight:700"'; const td = h('td', {}, v == null ? '—' : fa(v)); if (v != null) { td.style.color = v >= 80 ? '#166534' : v < 50 ? '#b91c1c' : '#92400e'; td.style.fontWeight = '700'; } return td; })))))));
+      d.rows.map(x => h('tr', {}, h('td', { class: 'l' }, S.units.some(u => u.parent_id === x.id) ? h('a', { href: '#', on: { click: e => { e.preventDefault(); st.unit = x.id; load(); } } }, x.name) : x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, fa(x.filled)), kpis.map(k => { const v = x.kpi[k.code]; const cls = v == null ? '' : v >= 80 ? ' style="color:#166534;font-weight:700"' : v < 50 ? ' style="color:#b91c1c;font-weight:700"' : ' style="color:#92400e;font-weight:700"'; const td = h('td', {}, v == null ? '—' : fa(v)); if (v != null) { td.style.color = v > 100 ? '#b91c1c' : v >= 80 ? '#166534' : v < 50 ? '#b91c1c' : '#92400e'; td.style.fontWeight = '700'; } return td; })))))));
   }
   load();
 }
@@ -713,9 +738,9 @@ async function viewReport() {
         h('div', { class: 'analytics-stat' }, h('b', {}, fa((d.cols || []).length)), h('span', {}, 'ستون/واحد در گزارش')),
         h('div', { class: 'analytics-stat' }, h('b', {}, fa(filledCols)), h('span', {}, 'واحد با وضعیت ارسال/تأیید')),
         h('div', { class: 'analytics-stat' }, h('b', {}, st.mode === 'ind' ? 'شاخصی' : 'محاسباتی'), h('span', {}, 'نوع نمایش فعال'))),
-      h('div', { class: 'grid2' }, field('واحد', cascadeSel(st.unit, (v) => { S.viewUnit = v; st.unit = v; load(); })), field('دوره', periodSel(load)), field('نمایش', h('select', { on: { change: (e) => { st.mode = e.target.value; drawT(); } } }, h('option', { value: 'ind', selected: st.mode === 'ind' }, 'جمع شاخص‌ها'), h('option', { value: 'rep', selected: st.mode === 'rep' }, 'گزارش محاسباتی و درصدی'))), field('جست‌وجو', q)),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحد\u200cهای تأییدشده'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.hide, on: { change: (e) => { st.hide = e.target.checked; drawT(); } } }), 'پنهان کردن ردیف‌های خالی'),
-      h('div', { class: 'row' }, h('button', { class: 'b', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}`, 'گزارش.xlsx') } }, 'خروجی اکسل (همه‌ی شیت‌ها)'), h('button', { class: 'b sec', on: { click: () => importDlg(st.unit) } }, 'درون‌ریزی از اکسل')));
+      h('div', { class: 'grid2 no-print' }, field('واحد', cascadeSel(st.unit, (v) => { S.viewUnit = v; st.unit = v; load(); })), field('دوره', periodSel(load)), field('نمایش', h('select', { on: { change: (e) => { st.mode = e.target.value; drawT(); } } }, h('option', { value: 'ind', selected: st.mode === 'ind' }, 'جمع شاخص‌ها'), h('option', { value: 'rep', selected: st.mode === 'rep' }, 'گزارش محاسباتی و درصدی'))), field('جست‌وجو', q)),
+      h('label', { class: 'chk no-print' }, h('input', { type: 'checkbox', checked: st.only, on: { change: (e) => { st.only = e.target.checked; load(); } } }), 'فقط واحد\u200cهای تأییدشده'), h('label', { class: 'chk no-print' }, h('input', { type: 'checkbox', checked: st.hide, on: { change: (e) => { st.hide = e.target.checked; drawT(); } } }), 'پنهان کردن ردیف‌های خالی'),
+      h('div', { class: 'row no-print' }, h('button', { class: 'b', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`, 'گزارش.xlsx') } }, 'خروجی اکسل (همه‌ی شیت‌ها)'), pdfBtn('گزارش و جمع زیرمجموعهها', `${(S.units.find(u => u.id === st.unit) || {}).name || ''} — ${(S.periods.find(p => p.id === S.per) || {}).label || ''}`), h('button', { class: 'b sec', on: { click: () => importDlg(st.unit) } }, 'درون‌ریزی از اکسل')));
     const tb = h('div', { class: 'card' }); box.append(ctl, tb);
     function drawT() {
       clear(tb); const head = h('tr', {}, h('th', {}, 'کد'), h('th', {}, 'شاخص'), d.cols.map(c => h('th', {}, c.name, c.status ? h('div', {}, h('span', { class: 'st ' + c.status }, ST[c.status].split('—')[0])) : null)));
@@ -759,13 +784,16 @@ async function viewAppr() {
     const e = await api('GET', `/api/entries?period=${S.per}&unit=${x.unit_id}`); if (e.s !== 200) return toast(e.j.error);
     const V = e.j.values, w = warnings(Object.fromEntries(Object.entries(V).map(([k, v]) => [k, Number(v) || 0])));
     const rows = Object.entries(V).filter(([k]) => IND[k]).sort((a, b) => S.cat.indicators.findIndex(i => i.id === a[0]) - S.cat.indicators.findIndex(i => i.id === b[0]));
-    modal(x.name, h('div', {}, w.length ? msg('warn', h('div', {}, h('b', {}, 'هشدار\u200cها:'), h('ul', {}, w.map(i => h('li', {}, warnText(i)))))) : msg('ok', 'هشدار منطقی ندارد.'), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, rows.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', { class: 'l' }, IND[k].title), h('td', {}, IND[k].kind === 'num' ? fmt(v) : v))))), h('button', { class: 'b sec sm', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${x.unit_id}`, 'آمار.xlsx') } }, 'خروجی اکسل')), true);
+    modal(x.name, h('div', {}, w.length ? msg('warn', h('div', {}, h('b', {}, 'هشدار\u200cها:'), h('ul', {}, w.map(i => h('li', {}, warnText(i)))))) : msg('ok', 'هشدار منطقی ندارد.'), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, rows.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', { class: 'l' }, IND[k].title), h('td', {}, IND[k].kind === 'num' ? fmt(v) : v))))), h('button', { class: 'b sec sm', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${x.unit_id}`, 'آمار.xlsx') } }, 'خروجی اکسل'), pdfBtn('آمار شاخصهای واحد', `${x.name} — ${(S.periods.find(p => p.id === S.per) || {}).label || ''}`)), true);
   }
 }
 
 // ================= کاربران و دسترسی =================
 async function viewUsers() {
   const box = h('div'); $view.append(box);
+  // انتخاب کارشناسان واردشده (بین بازسازی‌های DOM و دیالوگ ساخت کاربر حفظ می‌شود)
+  const expertSel = new Map();
+  const newUserBtn = h('button', { class: 'b', on: { click: () => expertSel.size ? newUserFromExperts() : userDlg(null) } }, '＋ کاربر جدید');
   async function load() {
     const [us, al, sx] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/allow'), api('GET', '/api/imported-experts')]); clear(box);
     if (us.s !== 200) return box.append(msg('err', us.j.error));
@@ -775,21 +803,45 @@ async function viewUsers() {
       pend.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['نام', 'واحد', 'کد ملی', 'ایمیل', 'تلفن', ''].map(x => h('th', {}, x))), pend.map(u => h('tr', {}, h('td', {}, u.full_name), h('td', {}, u.unit_name), h('td', { class: 'ltr' }, u.nid), h('td', { class: 'ltr' }, u.email), h('td', { class: 'ltr' }, u.phone), h('td', {}, h('div', { class: 'row' }, h('button', { class: 'b sm', on: { click: () => { if (confirm(`دسترسی ${u.full_name} (کد ملی ${u.nid}) تأیید شود؟\nبا تأیید، این فرد به آمار واحد «${u.unit_name}» دسترسی می‌یابد.`)) setSt(u, 'active'); } } }, 'تأیید'), h('button', { class: 'b sm red', on: { click: () => setSt(u, 'rejected') } }, 'رد'))))))) : h('p', { class: 'mut' }, 'درخواستی نیست. (کسانی که هنوز برنامه‌ی احراز هویت را تأیید نکرده‌اند اینجا نمی‌آیند.)')));
     // کارشناسان واردشده — جدای از حساب\u200cهای ثبتشده
     const seQ = h('input', { placeholder: 'جستجو بر اساس نام، تلفن یا چهار رقم آخر کد ملی…', style: 'width:100%' }), seBox = h('div');
-    let seTimer = null;
+    const selBar = h('div', { class: 'selbar' });
+    let seTimer = null, lastRows = [];
+    const drawSelBar = () => {
+      newUserBtn.textContent = expertSel.size ? `＋ کاربر جدید (${fa(expertSel.size)} انتخاب‌شده)` : '＋ کاربر جدید';
+      clear(selBar);
+      if (!expertSel.size) return;
+      selBar.append(h('div', { class: 'selbar-head' },
+        h('b', {}, `${fa(expertSel.size)} کارشناس انتخاب‌شده`),
+        h('button', { class: 'b sm', on: { click: () => newUserFromExperts() } }, '＋ ساخت کاربر برای انتخاب‌شده'),
+        h('button', { class: 'b sec sm', on: { click: () => { expertSel.clear(); drawSelBar(); drawExperts(lastRows); } } }, 'پاک کردن انتخاب')),
+        h('div', { class: 'chips' }, [...expertSel.values()].map(x => h('span', { class: 'chip' }, x.full_name))));
+    };
+    const toggleExpert = (x, on, tr, cb) => {
+      if (on) expertSel.set(x.id, x); else expertSel.delete(x.id);
+      cb.checked = on; tr.classList.toggle('sel', on); drawSelBar();
+    };
     const drawExperts = (rows) => {
+      lastRows = rows || [];
+      lastRows.forEach(x => { if (expertSel.has(x.id)) expertSel.set(x.id, x); });
       clear(seBox);
-      if (!rows.length) return seBox.append(msg('info', 'کارشناسی با این مشخصات یافت نشد.'));
+      if (!lastRows.length) { drawSelBar(); return seBox.append(msg('info', 'کارشناسی با این مشخصات یافت نشد.')); }
       const allowBy4 = new Map((al.j || []).map(a => [a.nid_last4, a]));
-      seBox.append(h('p', { class: 'mut' }, `${fa(rows.length)} کارشناس در فهرست واردشده.`),
-        h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['نام', 'تلفن', 'نقش', 'واحد', 'کد ملی', 'وضعیت ثبتنام', ''].map(x => h('th', {}, x))),
-          rows.map(x => {
-            const a = allowBy4.get(x.nid_last4);
-            const st = a ? (a.used ? 'ثبتنام کرده' : 'مجاز — منتظر ثبتنام') : 'فقط در فهرست نمایشی';
-            return h('tr', {}, h('td', { class: 'l' }, x.full_name), h('td', { class: 'ltr' }, x.phone || '—'),
+      const accBy4 = new Map((us.j || []).filter(u => u.nid_last4).map(u => [u.nid_last4, u]));
+      seBox.append(h('p', { class: 'mut' }, `${fa(lastRows.length)} کارشناس در فهرست واردشده.`),
+        h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['انتخاب', 'نام', 'تلفن', 'نقش', 'واحد', 'کد ملی', 'وضعیت', ''].map(x => h('th', {}, x))),
+          lastRows.map(x => {
+            const a = allowBy4.get(x.nid_last4), acc = accBy4.get(x.nid_last4);
+            const st = acc ? 'حساب کاربری دارد' : a ? (a.used ? 'ثبت‌نام کرده' : 'مجاز — منتظر ثبت‌نام') : 'فقط در فهرست نمایشی';
+            const cb = h('input', { type: 'checkbox', checked: expertSel.has(x.id), 'aria-label': 'انتخاب ' + x.full_name, style: 'width:20px;height:20px;cursor:pointer' });
+            const tr = h('tr', { class: expertSel.has(x.id) ? 'sel' : '' }, h('td', { class: 'l' }, cb), h('td', { class: 'l' }, x.full_name), h('td', { class: 'ltr' }, x.phone || '—'),
               h('td', {}, (S.cat.roleFa || {})[x.role] || x.role), h('td', {}, (S.units.find(u => u.id === x.unit_id) || {}).name || '—'),
               h('td', { class: 'ltr' }, '••••••' + x.nid_last4), h('td', {}, st),
-              h('td', {}, h('div', { class: 'row' }, h('button', { class: 'b sm sec', on: { click: () => expertDlg(x) } }, 'ویرایش'), h('button', { class: 'b sm red', on: { click: async () => { if (!confirm('این کارشناس از فهرست حذف شود؟')) return; const r = await api('DELETE', '/api/imported-experts/' + x.id); if (r.s === 200) load(); else toast(r.j.error); } } }, 'حذف'))));
+              h('td', {}, h('div', { class: 'row' }, h('button', { class: 'b sm sec', on: { click: () => expertDlg(x) } }, 'ویرایش'), h('button', { class: 'b sm red', on: { click: async () => { if (!confirm('این کارشناس از فهرست حذف شود؟')) return; const r = await api('DELETE', '/api/imported-experts/' + x.id); if (r.s === 200) { expertSel.delete(x.id); load(); } else toast(r.j.error); } } }, 'حذف'))));
+            tr.style.cursor = 'pointer';
+            tr.addEventListener('click', (e) => { if (e.target.closest('button') || e.target === cb) return; toggleExpert(x, !cb.checked, tr, cb); });
+            cb.addEventListener('change', () => toggleExpert(x, cb.checked, tr, cb));
+            return tr;
           }))));
+      drawSelBar();
     };
     const loadExperts = async () => {
       const r = await api('GET', '/api/imported-experts?q=' + encodeURIComponent(seQ.value.trim()));
@@ -799,15 +851,15 @@ async function viewUsers() {
     seQ.addEventListener('input', () => { clearTimeout(seTimer); seTimer = setTimeout(loadExperts, 250); });
     box.append(h('div', { class: 'card' }, h('h1', {}, 'کارشناسان واردشده'),
       h('p', { class: 'mut' }, 'این افراد از فهرست واردشده در سامانه ثبت شده‌اند. رمز عبوری برای آنان ذخیره نشده است؛ ورود با کد ملی و تأیید پیامکی انجام میشود.'),
-      field('جستجو', seQ), h('div', { class: 'row' }, h('button', { class: 'b', on: { click: () => expertDlg(null) } }, '＋ افزودن کارشناس')), seBox));
+      field('جستجو', seQ), h('div', { class: 'row' }, h('button', { class: 'b', on: { click: () => expertDlg(null) } }, '＋ افزودن کارشناس'), h('button', { class: 'b sec', on: { click: () => importExpertsFromUsersDlg() } }, 'افزودن از کاربران موجود')), selBar, seBox));
     if (sx.s === 200) drawExperts(sx.j); else seBox.append(msg('err', sx.j.error || 'خطا در خواندن فهرست کارشناسان'));
     // فهرست مجاز
-    const nid = h('input', { class: 'ltr', inputMode: 'numeric', maxLength: 10 }), note = h('input', { placeholder: 'نام (اختیاری)' }), role = h('select', {}, (S.cat.roleFa?Object.entries(S.cat.roleFa):[]).map(([k,v])=>h('option',{value:k},v))), uSel = unitSel(S.me.unit_id, () => { }), out = h('div');
+    const nid = h('input', { class: 'ltr', inputMode: 'numeric', maxLength: 10 }), note = h('input', { placeholder: 'نام (اختیاری)' }), role = h('select', {}, (S.cat.roleFa?Object.entries(S.cat.roleFa):[]).map(([k,v])=>h('option',{value:k},v))), uPick = unitPicker(S.me.unit_id), out = h('div');
     box.append(h('div', { class: 'card' }, h('h1', {}, 'فهرست مجاز (دعوت)'), h('p', { class: 'mut' }, 'ثبت‌نام فقط برای کد ملی‌هایی ممکن است که شما اینجا ثبت کنید. پس از ثبت‌نامِ فرد، باید همین‌جا دسترسی‌اش را تأیید کنید.'),
-      h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out); const r = await api('POST', '/api/allow', { nid: en(nid.value), unit_id: +uSel.value, role: role.value, note: note.value }); if (r.s === 200) { toast('افزوده شد'); load(); } else out.append(msg('err', r.j.error)); } } },
-        h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام', note), field('واحد', uSel), field('نقش', role)), out, h('div', { class: 'row' }, h('button', { class: 'b' }, 'افزودن'), h('button', { type: 'button', class: 'b sec', on: { click: bulkDlg } }, 'بارگذاری گروهی (اکسل / متن)'), h('button', { type: 'button', class: 'b sec', on: { click: () => download('/api/allow/template.xlsx', 'قالب.xlsx') } }, 'دانلود قالب اکسل'))),
+      h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out); const r = await api('POST', '/api/allow', { nid: en(nid.value), unit_id: uPick.get(), role: role.value, note: note.value }); if (r.s === 200) { toast('افزوده شد'); load(); } else out.append(msg('err', r.j.error)); } } },
+        h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام', note), field('واحد', uPick.el), field('نقش', role)), out, h('div', { class: 'row' }, h('button', { class: 'b' }, 'افزودن'), h('button', { type: 'button', class: 'b sec', on: { click: bulkDlg } }, 'بارگذاری گروهی (اکسل / متن)'), h('button', { type: 'button', class: 'b sec', on: { click: () => download('/api/allow/template.xlsx', 'قالب.xlsx') } }, 'دانلود قالب اکسل'))),
       h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['کد ملی', 'نام', 'واحد', 'نقش', 'وضعیت', ''].map(x => h('th', {}, x))), (al.j || []).map(a => h('tr', {}, h('td', { class: 'ltr' }, '••••••' + a.nid_last4), h('td', {}, a.note), h('td', {}, (S.units.find(u => u.id === a.unit_id) || {}).name), h('td', {}, (S.cat.roleFa || {})[a.role] || a.role), h('td', {}, a.used ? 'ثبت‌نام کرده' : 'منتظر ثبت‌نام'), h('td', {}, h('div', { class: 'row' }, h('button', { class: 'b sm sec', on: { click: () => allowDlg(a) } }, 'ویرایش'), a.used ? null : h('button', { class: 'b sm red', on: { click: async () => { if (confirm('حذف شود؟')) { const r = await api('DELETE', '/api/allow/' + a.id); if (r.s === 200) load(); else toast(r.j.error); } } } }, 'حذف')))))))));
-    box.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h1', {}, 'همه‌ی کاربران'), h('button', { class: 'b', on: { click: () => userDlg(null) } }, '＋ کاربر جدید')), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['نام', 'واحد', 'نقش', 'کد ملی', 'وضعیت', 'آخرین ورود', ''].map(x => h('th', {}, x))),
+    box.append(h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h1', {}, 'همه‌ی کاربران'), newUserBtn), h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['نام', 'واحد', 'نقش', 'کد ملی', 'وضعیت', 'آخرین ورود', ''].map(x => h('th', {}, x))),
       us.j.map(u => h('tr', {}, h('td', {}, u.full_name), h('td', {}, u.unit_name), h('td', {}, (S.cat.roleFa || {})[u.role] || u.role), h('td', { class: 'ltr' }, '••••••' + u.nid_last4), h('td', {}, SF[u.status] || u.status), h('td', {}, when(u.last_login)),
         h('td', {}, h('div', { class: 'row' }, u.status === 'active' ? h('button', { class: 'b sm red', on: { click: () => { if (confirm('دسترسی معلق شود؟')) setSt(u, 'suspended'); } } }, 'تعلیق') : null, ['suspended', 'rejected'].includes(u.status) && u.totp_ok ? h('button', { class: 'b sm', on: { click: () => setSt(u, 'active') } }, 'فعال‌سازی') : null,
           h('button', { class: 'b sm sec', on: { click: () => userDlg(u) } }, 'ویرایش'), h('button', { class: 'b sm sec', on: { click: async () => { if (!confirm('حساب پاک و کد ملی دوباره برای ثبت‌نام آزاد می‌شود (مثلاً برای گم‌شدن گوشی). ادامه؟')) return; const r = await api('POST', `/api/users/${u.id}/reset`, {}); if (r.s === 200) load(); else toast(r.j.error); } } }, 'بازنشانی'), h('button', { class: 'b sm red', on: { click: async () => { if (!confirm(`حساب «${u.full_name}» کاملاً حذف شود؟ کد ملی دوباره قابل دعوت میشود.`)) return; const r = await api('DELETE', `/api/users/${u.id}`); if (r.s === 200) load(); else toast(r.j.error); } } }, 'حذف')))))))));
@@ -816,46 +868,109 @@ async function viewUsers() {
   const roleOpts = (cur) => h('select', {}, (S.cat.roleFa ? Object.entries(S.cat.roleFa) : []).map(([k, v]) => h('option', { value: k, selected: k === cur }, v)));
   function allowDlg(a) {
     const nid = h('input', { class: 'ltr', inputMode: 'numeric', maxLength: 10, disabled: !!a, value: a ? '••••••' + a.nid_last4 : '' });
-    const unit = unitSel(a ? a.unit_id : S.me.unit_id, () => { }, (u) => !(a && a.used));
+    const unitPick = unitPicker(a ? a.unit_id : S.me.unit_id);
+    const unitField = a && a.used ? h('span', { class: 'mut' }, (S.units.find(u => u.id === a.unit_id) || {}).name || '—') : unitPick.el;
     const role = roleOpts(a ? a.role : 'expert_ohs'), note = h('input', { value: a ? a.note || '' : '' });
-    if (a && a.used) { unit.disabled = true; role.disabled = true; }
+    if (a && a.used) role.disabled = true;
     const out = h('div');
     const m = modal('ویرایش دعوت' + (a ? '' : ' — جدید'), h('div', {}, a ? msg('info', 'کد ملی و نقش کاربرانی که ثبت‌نام کردهاند تغییر نمیکند.') : null,
       h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out);
-        const b = { nid: a ? undefined : en(nid.value), unit_id: +unit.value, role: role.value, note: note.value };
+        const b = { nid: a ? undefined : en(nid.value), unit_id: a && a.used ? a.unit_id : unitPick.get(), role: role.value, note: note.value };
         const r = await api(a ? 'PUT' : 'POST', a ? '/api/allow/' + a.id : '/api/allow', b);
         if (r.s !== 200) return out.append(msg('err', r.j.error || 'خطا'));
         m.remove(); toast('ذخیره شد ✓'); load();
-      } } }, h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام / یادداشت', note), field('واحد', unit), field('نقش', role)), out, h('button', { class: 'b' }, 'ذخیره'))));
+      } } }, h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام / یادداشت', note), field('واحد', unitField), field('نقش', role)), out, h('button', { class: 'b' }, 'ذخیره'))));
   }
   function expertDlg(x) {
     const f = (v, max = 100) => h('input', { value: x ? (x[v] ?? '') : '', maxLength: max });
     const name = f('full_name'), last4 = f('nid_last4', 4), phone = f('phone', 20), username = f('username', 60), src = f('source_id', 80);
-    const role = roleOpts(x ? x.role : 'expert_ohs'), unit = unitSel(x ? x.unit_id : S.me.unit_id, () => { }), out = h('div');
+    const role = roleOpts(x ? x.role : 'expert_ohs'), unitPick = unitPicker(x ? x.unit_id : S.me.unit_id), out = h('div');
     const m = modal('کارشناس واردشده' + (x ? ' — ویرایش' : ' — جدید'), h('div', {},
       h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out);
-        const b = { full_name: name.value, nid_last4: en(last4.value), phone: en(phone.value), username: username.value, source_id: src.value || undefined, role: role.value, unit_id: +unit.value };
+        const b = { full_name: name.value, nid_last4: en(last4.value), phone: en(phone.value), username: username.value, source_id: src.value || undefined, role: role.value, unit_id: unitPick.get() };
         const r = await api(x ? 'PUT' : 'POST', x ? '/api/imported-experts/' + x.id : '/api/imported-experts', b);
         if (r.s !== 200) return out.append(msg('err', r.j.error || 'خطا'));
         m.remove(); toast('ذخیره شد ✓'); load();
-      } } }, h('div', { class: 'grid2' }, field('نام و نام خانوادگی', name), field('چهار رقم آخر کد ملی', last4), field('تلفن', phone), field('نام کاربری', username), field('شناسه منبع (اختیاری)', src), field('واحد', unit), field('نقش', role)), out, h('button', { class: 'b' }, 'ذخیره'))), true);
+      } } }, h('div', { class: 'grid2' }, field('نام و نام خانوادگی', name), field('چهار رقم آخر کد ملی', last4), field('تلفن', phone), field('نام کاربری', username), field('شناسه منبع (اختیاری)', src), field('واحد', unitPick.el), field('نقش', role)), out, h('button', { class: 'b' }, 'ذخیره'))), true);
   }
-  function userDlg(u) {
+  async function importExpertsFromUsersDlg() {
+    const us = await api('GET', '/api/users');
+    if (us.s !== 200) return toast(us.j.error || 'خطا');
+    const al = await api('GET', '/api/imported-experts');
+    const existing = new Set((al.j || []).map(x => x.source_id));
+    const picks = new Map(), rowOf = new Map();
+    const rows = (us.j || []).map(u => {
+      const dup = existing.has('user-' + u.id);
+      const cb = h('input', { type: 'checkbox', disabled: dup, style: 'width:20px;height:20px;cursor:pointer' });
+      const tr = h('tr', { class: dup ? 'sel' : '' }, h('td', {}, cb), h('td', { class: 'l' }, u.full_name), h('td', {}, u.unit_name),
+        h('td', {}, (S.cat.roleFa || {})[u.role] || u.role), h('td', { class: 'ltr' }, u.phone || '—'), h('td', { class: 'mut' }, dup ? 'قبلاً افزوده شده' : ({ pending: 'در انتظار', active: 'فعال', rejected: 'ردشده', suspended: 'معلق' })[u.status] || u.status));
+      if (!dup) {
+        tr.style.cursor = 'pointer';
+        tr.addEventListener('click', (e) => { if (e.target === cb) return; cb.checked = !cb.checked; tr.classList.toggle('sel', cb.checked); });
+        cb.addEventListener('change', () => tr.classList.toggle('sel', cb.checked));
+      }
+      picks.set(cb, u); rowOf.set(cb, tr);
+      return tr;
+    });
+    const body = h('div');
+    const selAll = h('input', { type: 'checkbox', style: 'width:20px;height:20px;cursor:pointer' });
+    selAll.addEventListener('change', () => { for (const [cb] of picks) { if (cb.disabled) continue; cb.checked = selAll.checked; rowOf.get(cb).classList.toggle('sel', selAll.checked); } });
+    body.append(h('p', { class: 'mut' }, 'کاربران را انتخاب کنید تا به فهرست کارشناسان واردشده اضافه شوند. ردیف‌هایی که قبلاً افزوده شده‌اند غیرفعال‌اند.'),
+      h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, [selAll, 'نام', 'واحد', 'نقش', 'تلفن', 'وضعیت'].map(x => h('th', {}, x))), rows)));
+    const out = h('div');
+    const m = modal('افزودن از کاربران موجود', h('div', {}, body, out, h('button', { class: 'b', on: { click: async () => {
+      clear(out); let added = 0, dup = 0, failed = 0;
+      for (const [cb, u] of picks) {
+        if (!cb.checked || cb.disabled) continue;
+        const sid = 'user-' + u.id;
+        if (existing.has(sid)) { dup++; continue; }
+        const r = await api('POST', '/api/imported-experts', { full_name: u.full_name, nid_last4: u.nid_last4, phone: u.phone, role: u.role, unit_id: u.unit_id, source_id: sid, source: 'user' });
+        if (r.s === 200) { added++; existing.add(sid); cb.checked = false; cb.disabled = true; rowOf.get(cb).classList.remove('sel'); }
+        else { failed++; out.append(msg('warn', u.full_name + ': ' + (r.j.error || 'خطا'))); }
+      }
+      if (!added && !failed && !dup) { out.append(msg('warn', 'هیچ کاربری انتخاب نشده است.')); return; }
+      if (failed) {
+        out.append(msg('err', `${fa(added)} افزوده شد، ${fa(dup)} تکراری، ${fa(failed)} ناموفق. پیام‌های بالا را بررسی کنید.`));
+        toast(`${fa(failed)} مورد ناموفق بود`);
+        load();
+      } else {
+        m.remove(); toast(`${fa(added)} کارشناس اضافه شد` + (dup ? ` (${fa(dup)} مورد قبلاً وجود داشت)` : '')); load();
+      }
+    } } }, 'افزودن انتخاب‌شده‌ها')));
+  }
+  function newUserFromExperts() {
+    const list = [...expertSel.values()];
+    if (!list.length) return toast('ابتدا از فهرست کارشناسان واردشده، یک یا چند نفر را انتخاب کنید');
+    if (list.length === 1) return userDlg(null, list[0]);
+    const body = h('div', {}, h('p', { class: 'mut' }, 'برای ساخت حساب کاربری، یکی از کارشناسان انتخاب‌شده را برگزینید.'),
+      h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tr', {}, ['نام', 'کد ملی', 'واحد', ''].map(x => h('th', {}, x))),
+        list.map(x => h('tr', {}, h('td', {}, x.full_name), h('td', { class: 'ltr' }, '••••••' + x.nid_last4),
+          h('td', {}, (S.units.find(u => u.id === x.unit_id) || {}).name || '—'),
+          h('td', {}, h('button', { class: 'b sm', on: { click: () => { m.remove(); userDlg(null, x); } } }, 'ساخت کاربر')))))));
+    const m = modal('انتخاب کارشناس برای ساخت کاربر', body, true);
+  }
+  function userDlg(u, src) {
     const nid = h('input', { class: 'ltr', inputMode: 'numeric', maxLength: 10, disabled: !!u, value: u ? '••••••' + u.nid_last4 : '' });
-    const name = h('input', { value: u ? u.full_name : '' }), mail = h('input', { class: 'ltr', type: 'email', value: u ? u.email || '' : '' }), tel = h('input', { class: 'ltr', value: u ? u.phone || '' : '' });
-    const unit = unitSel(u ? u.unit_id : S.me.unit_id, () => { }), role = roleOpts(u ? u.role : 'expert_ohs');
+    const name = h('input', { value: u ? u.full_name : (src ? src.full_name : '') }), mail = h('input', { class: 'ltr', type: 'email', value: u ? u.email || '' : '' }), tel = h('input', { class: 'ltr', value: u ? u.phone || '' : (src && src.phone ? src.phone : '') });
+    const unitPick = unitPicker(u ? u.unit_id : (src ? src.unit_id : S.me.unit_id)), role = roleOpts(u ? u.role : (src ? src.role : 'expert_ohs'));
     const status = h('select', {}, [['pending', 'در انتظار تأیید'], ['active', 'فعال'], ['rejected', 'ردشده'], ['suspended', 'معلق']].map(([k, v]) => h('option', { value: k, selected: k === (u ? u.status : 'pending') }, v)));
     const pw = h('input', { type: 'password', class: 'ltr', autocomplete: 'new-password', placeholder: u ? 'برای تغییر رمز، پر کنید' : 'حداقل ۱۲ کاراکتر، حرف و عدد' });
     const reset = u ? h('input', { type: 'checkbox' }) : null, out = h('div');
+    const srcNote = (!u && src) ? msg('info', `این حساب از کارشناس انتخاب‌شده «${src.full_name}» ساخته می‌شود. کد ملی را کامل وارد کنید؛ چهار رقم آخر آن باید ${src.nid_last4} باشد.`) : null;
     const m = modal('کاربر' + (u ? ' — ویرایش' : ' — جدید'), h('div', {},
+      srcNote ? h('div', { class: 'picked-note' }, srcNote) : null,
       h('form', { on: { submit: async (e) => { e.preventDefault(); clear(out);
-        const b = u ? { full_name: name.value, email: mail.value, phone: en(tel.value), unit_id: +unit.value, role: role.value, status: status.value, password: pw.value || undefined, reset_totp: reset.checked } : { nid: en(nid.value), full_name: name.value, email: mail.value, phone: en(tel.value), unit_id: +unit.value, role: role.value, status: status.value, password: pw.value };
+        const nidFull = en(nid.value);
+        if (!u && src && src.nid_last4 && nidFull && !nidFull.endsWith(String(src.nid_last4))
+          && !confirm(`چهار رقم آخر کد ملی با کارشناس «${src.full_name}» (••••••${src.nid_last4}) هم‌خوانی ندارد. با همین کد ملی ذخیره شود؟`)) return;
+        const b = u ? { full_name: name.value, email: mail.value, phone: en(tel.value), unit_id: unitPick.get(), role: role.value, status: status.value, password: pw.value || undefined, reset_totp: reset.checked } : { nid: nidFull, full_name: name.value, email: mail.value, phone: en(tel.value), unit_id: unitPick.get(), role: role.value, status: status.value, password: pw.value };
         const r = await api(u ? 'PUT' : 'POST', u ? '/api/users/' + u.id : '/api/users', b);
         if (r.s !== 200) return out.append(msg('err', r.j.error || 'خطا'));
         m.remove();
-        if (r.j.totp_secret) modal('کلید احراز هویت — نمایش یکبار', h('div', {}, msg('warn', 'این کلید را فقط همین بار میبینید؛ آن را به کاربر بدهید تا در برنامه احراز هویت وارد کند.'), h('div', { class: 'secret' }, r.j.totp_secret), h('p', {}, h('a', { href: r.j.otpauth }, 'لینک otpauth'))), true);
+        if (!u && src) expertSel.delete(src.id);
+        if (r.j.totp_secret) modal('کلید احراز هویت — نمایش یکبار', h('div', {}, msg('warn', 'این کلید را فقط همین بار می‌بینید؛ آن را به کاربر بدهید تا در برنامه احراز هویت وارد کند.'), h('div', { class: 'secret' }, r.j.totp_secret), h('p', {}, h('a', { href: r.j.otpauth }, 'لینک otpauth'))), true);
         toast('ذخیره شد ✓'); load(); renderBadges();
-      } } }, h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام و نام خانوادگی', name), field('ایمیل سازمانی', mail), field('تلفن', tel), field('واحد', unit), field('نقش', role), field('وضعیت', status), field('رمز عبور', pw), reset ? h('label', { class: 'chk' }, reset, 'ساخت کلید احراز هویت تازه') : null), out, h('button', { class: 'b' }, 'ذخیره'))), true);
+      } } }, h('div', { class: 'grid2' }, field('کد ملی', nid), field('نام و نام خانوادگی', name), field('ایمیل سازمانی', mail), field('تلفن', tel), field('واحد', unitPick.el), field('نقش', role), field('وضعیت', status), field('رمز عبور', pw), reset ? h('label', { class: 'chk' }, reset, 'ساخت کلید احراز هویت تازه') : null), out, h('button', { class: 'b' }, 'ذخیره'))), true);
   }
   function bulkDlg() {
     const f = h('input', { type: 'file', accept: '.xlsx' }), ta = h('textarea', { rows: 6, class: 'ltr', placeholder: 'هر خط: کدملی، نام، واحد، نقش\n0012345678, علی احمدی, مهاباد, کارشناس' }), out = h('div'), go = h('button', { class: 'b', disabled: true }, 'ثبت نهایی'); let payload = null;
@@ -893,9 +1008,9 @@ async function viewAnalytics() {
 
     box.append(h('div', { class: 'card' },
       h('div', { class: 'row sp' }, h('h1', {}, 'تحلیل، شاخص‌ها و اولویت مداخله — ', unitName),
-        h('div', { class: 'row' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { S.viewUnit = v; st.unit = v; load(); }) : null, periodSel(refreshView))),
+        h('div', { class: 'row no-print' }, isMgrRole(S.me.role) ? cascadeSel(st.unit, v => { S.viewUnit = v; st.unit = v; load(); }) : null, periodSel(refreshView), pdfBtn('تحلیل، شاخصها و اولویت مداخله', `${unitName} — ${(S.periods.find(p => p.id === S.per) || {}).label || ''}`), h('button', { class: 'b sec sm', on: { click: () => download(`/api/export.xlsx?period=${S.per}&unit=${st.unit}${st.only ? '&approved=1' : ''}`, 'تحلیل.xlsx') } }, 'خروجی اکسل'))),
       h('p', { class: 'section-note' }, 'نمای تحلیلی برای مقایسه عملکرد واحدها، شناسایی شکاف تا هدف و تعیین اولویت مداخله بر اساس داده‌های همین دوره.'),
-      h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده در محاسبه لحاظ شوند')),
+      h('div', { class: 'row no-print' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: st.only, on: { change: e => { st.only = e.target.checked; load(); } } }), 'فقط واحدهای تأییدشده در محاسبه لحاظ شوند')),
       h('div', { class: 'analytics-hero' },
         h('div', { class: 'analytics-stat' }, h('b', {}, fa(rows.length)), h('span', {}, 'واحد زیرمجموعه')),
         h('div', { class: 'analytics-stat' }, h('b', {}, fa(good)), h('span', {}, 'وضعیت قوی (۸۰٪ به بالا)')),
@@ -907,10 +1022,10 @@ async function viewAnalytics() {
       h('div', { class: 'kpi-grid' }, kpis.map(k => {
         const v = d.total[k.code], pv = d.prev ? d.prev.kpi[k.code] : null;
         const df = (pv !== null && v !== null && pv !== undefined) ? Math.round((v - pv) * 100) / 100 : null;
-        const tone = v == null ? 'na' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
+        const tone = v == null || v > 100 ? 'high' : v >= 80 ? 'ok' : v >= 50 ? 'mid' : 'high';
         const el = h('div', { class: 'kpi-card' + (k.code === kpiCode() ? ' on' : ''), tabindex: 0, role: 'button',
           on: { click: () => { st.kpi = k.code; load(); }, keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); st.kpi = k.code; load(); } } } },
-          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null ? 'بدون داده' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
+          h('div', { class: 'row sp' }, h('div', { class: 'val' }, v == null ? '—' : fa(v) + '٪'), h('span', { class: 'priority-badge ' + tone }, v == null || v > 100 ? 'نیاز به بازنگری' : v >= 80 ? 'قوی' : v >= 50 ? 'متوسط' : 'نیازمند مداخله')),
           h('div', { class: 'name' }, k.title),
           df !== null ? h('div', { class: 'delta ' + (df >= 0 ? 'up' : 'dn') }, (df >= 0 ? '▲ ' : '▼ ') + fa(Math.abs(df)) + ' درصد نسبت به دوره قبل') : h('div', { class: 'delta' }, 'داده دوره قبل برای مقایسه موجود نیست'),
           h('div', { class: 'bar' }, h('i', { style: `--v:${v == null ? 0 : Math.max(0, Math.min(100, Number(v) || 0))}%` })));
@@ -923,7 +1038,7 @@ async function viewAnalytics() {
       const mx = Math.max(100, ...rows.map(r => Number(r.v) || 0));
       rows.forEach((r, i) => {
         const y = 8 + i * BH, w = r.v == null ? 0 : (Number(r.v) / mx) * 280;
-        const col = r.v == null ? '#9ca3af' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
+        const col = r.v == null || r.v > 100 ? '#b91c1c' : r.v >= 80 ? '#0f8a79' : r.v >= 50 ? '#d97706' : '#dc2626';
         svgEl.append(svg('text', { x: W - 4, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#17302c' }, r.name.slice(0, 28)));
         svgEl.append(svg('rect', { x: W - 110 - w, y: y + 2, width: Math.max(w, r.v == null ? 0 : 1), height: 18, rx: 4, fill: col, opacity: '0.9' }));
         svgEl.append(svg('text', { x: W - 114 - w, y: y + 16, 'text-anchor': 'end', 'font-size': 11, fill: '#5d7570' }, r.v == null ? '—' : fa(r.v) + '٪'));
@@ -938,7 +1053,7 @@ async function viewAnalytics() {
 
       const rankTbl = h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'رتبه'), h('th', {}, 'واحد'), h('th', {}, 'وضعیت'), h('th', {}, kt[kpiCode()] || 'شاخص'), h('th', {}, 'تفسیر')));
       rows.forEach((x, i) => {
-        const status = x.v == null ? 'بدون داده' : x.v >= 80 ? 'قوی' : x.v >= 50 ? 'متوسط' : 'نیازمند مداخله';
+        const status = x.v == null || x.v > 100 ? 'نیاز به بازنگری' : x.v >= 80 ? 'قوی' : x.v >= 50 ? 'متوسط' : 'نیازمند مداخله';
         rankTbl.append(h('tr', {}, h('td', {}, fa(i + 1)), h('td', { class: 'l' }, x.name), h('td', {}, h('span', { class: 'st ' + x.status }, (ST[x.status] || x.status).split('—')[0])), h('td', {}, x.v == null ? '—' : fa(x.v) + '٪'), h('td', {}, status)));
       });
       box.append(h('div', { class: 'card' }, h('h2', {}, 'رتبه‌بندی واحدها'), h('p', { class: 'section-note' }, 'رتبه‌بندی بر اساس شاخص انتخاب‌شده انجام شده است؛ برای مقایسه شاخص دیگر روی کارت همان شاخص کلیک کنید.'), h('div', { class: 'scroll' }, rankTbl)));
@@ -1146,7 +1261,7 @@ function adminFacilities(host) {
   }
   function facDlg(rec) {
     const t = T(), inputs = {}, out = h('div'), groups = [...new Set(t.cols.map(c => c.group))];
-    const unitPick = !rec ? cascadeSel(st.unit, () => { }) : null, form = h('form');
+    const unitPick = !rec ? unitPicker(st.unit) : null, form = h('form');
     for (const g of groups) {
       const cs = t.cols.filter(c => c.group === g), grid = h('div', { class: 'grid2' });
       for (const c of cs) {
@@ -1161,10 +1276,10 @@ function adminFacilities(host) {
     form.append(out, h('div', { class: 'row' }, h('button', { class: 'b', type: 'submit' }, 'ذخیره')));
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); clear(out); const d = body();
-      const z = rec ? await api('PUT', '/api/records/' + rec.id, { data: d }) : await api('POST', '/api/records', { table: t.key, unit_id: unitPick ? +unitPick.value : st.unit, data: d });
+      const z = rec ? await api('PUT', '/api/records/' + rec.id, { data: d }) : await api('POST', '/api/records', { table: t.key, unit_id: unitPick ? unitPick.get() : st.unit, data: d });
       if (z.s !== 200) return out.append(msg('err', z.j.error)); m.remove(); toast('ذخیره شد ✓'); load();
     });
-    const m = modal('کارگاه' + (rec ? ' — ویرایش' : ' — جدید'), h('div', {}, unitPick ? field('واحد', unitPick) : null, form), true);
+    const m = modal('کارگاه' + (rec ? ' — ویرایش' : ' — جدید'), h('div', {}, unitPick ? field('واحد', unitPick.el) : null, form), true);
   }
   draw(); load();
 }
